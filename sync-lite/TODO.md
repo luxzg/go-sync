@@ -2,27 +2,24 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Version 0.4.1 carries those fixes and the Go 1.26.11 security rebuild for operator
-testing. Existing release and field evidence below refer to 0.3.1 unless stated.
-
-Updated 2026-11-20 for version `0.4.1`. This file contains remaining work; completed
+Updated 2026-12-05 for version `0.5`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
-Follow [AGENTS.md](AGENTS.md) before starting. After the 0.4 series, the next normal
-release is `0.5`.
+Follow [AGENTS.md](AGENTS.md) before starting. The last operator-tested release
+remains `0.3.1`.
 
 Priorities below are planning, not blanket implementation or deployment approval.
 The accepted unrepaired historical-token decision is complete, not an unfinished
 0.4 repair task. Any future cursor/replay work requires a separate proposal and
-the gates in [LEGACY_TOKENS.md](LEGACY_TOKENS.md). Local packaging is complete;
-real-device results and optional public distribution remain distinct.
+the gates in [LEGACY_TOKENS.md](LEGACY_TOKENS.md). Release packaging and
+operator validation remain distinct.
 
 ## P1: Validation And Repeatability
 
-- Validate candidate `0.4.1` on the supported Debian/Ubuntu home-server setup,
+- Validate `0.5` on the supported Debian/Ubuntu home-server setup,
   using a consistent backup and [two-device checklist](MANUAL_TESTING.md).
   Preserve the existing database/config/chain; check ordinary synchronization,
-  edits, deletion, restart and resumed sync. No 0.4-series browser/MIPS field pass has
-  been claimed by automated tests.
+  edits, deletion, restart and resumed sync. No production browser/MIPS field
+  pass has been claimed by automated tests.
 - Extend candidate field validation beyond the confirmed `0.3.1` bookmark/edit/group,
   open-tab, and history transfers, using the [two-device checklist](MANUAL_TESTING.md).
   Check remaining categories and measure automatic timing/retry behavior if
@@ -35,21 +32,14 @@ real-device results and optional public distribution remain distinct.
 
 ## P2: Maintenance And Operations
 
-- Refresh the [maintenance baseline](MAINTENANCE.md) monthly and after advisories;
-  the November 2026 release/upstream review remains due. The November 6 compiler
-  checks/scans and November 20 Go patch pass did not refresh October's
-  upstream/driver release review. Check Go, both SQLite drivers/embedded
-  engines, inherited modules, govulncheck, ShellCheck, and build prerequisites.
-  This is a review reminder, not an unattended upgrade schedule.
-- Watch for SQLite driver releases incorporating SQLite 3.54.1 or later. The
-  driver tags selected in October both bundle 3.53.4; the October review recorded
-  a newer SQLite release including
-  a 32-bit heap-buffer fix whose applicability needs review before promoting a
-  MIPS production build. Do not independently patch generated driver internals
-  or bump modernc's libc beyond the required matching pin.
+- Refresh the [maintenance baseline](MAINTENANCE.md) monthly and after advisories.
+  Check Go, both SQLite drivers and their embedded engines, inherited modules,
+  govulncheck, ShellCheck, and build prerequisites. Both selected drivers now
+  contain SQLite 3.54.1. Keep modernc's required libc pin. This is a review
+  reminder, not an unattended upgrade schedule.
 - Review `brave/go-sync` monthly and after relevant advisories. Compare commits
   since the fork's last incorporated upstream revision, not just release tags:
-  the current incorporated revision is `71f27af460f4524a1d4dac4c35d8e7ef2a072c50`.
+  the current incorporated revision is `76745a639255f81c5a4a3d5093d6a3f0fa53f50e`.
   Follow the [upstream-sync policy](AGENTS.md#syncing-the-fork-with-upstream):
   review first, merge official changes only with approval, adapt custom code
   inside `sync-lite/`, and validate before deployment. Record review date,
@@ -59,10 +49,9 @@ real-device results and optional public distribution remain distinct.
   and filesystem I/O under a small synthetic workload before diagnosing or
   optimizing. Preserve durability and sync semantics; retain a regression test
   for any confirmed defect. Do not label this as a proven bug.
-- Consider optional CI and GitHub release uploads for the locally prepared
-  binary/source archives. Local release packaging with notices, source links
-  and checksums is complete. Add config-check mode only if useful; avoid metrics
-  or health endpoints by default.
+- Consider CI for repeatable release builds and validation. The 0.5 workflow
+  builds locally and uses a separate GitHub publication step. Add config-check
+  mode only if useful; avoid metrics or health endpoints by default.
 - Automate the documented consistent backup and safe binary update/rollback
   procedure if requested. Keep restores explicitly authorized and preserve
   user-managed config, certificates, and backups; do not overwrite old backups.
@@ -98,10 +87,9 @@ real-device results and optional public distribution remain distinct.
   still belongs to upstream; discuss the ownership/rule change before editing
   it. Keep the current source layout working until a replacement is validated.
   [Issue discussion](https://github.com/brave/go-sync/issues/393).
-- Consider optional lightweight container packaging and downloadable release
-  binaries after the native workflow is stable. A contributor offered packaging
-  and testing help in the issue. Containers must remain optional; no Docker
-  runtime requirement is introduced by this request.
+- Consider optional lightweight container packaging after the native workflow is
+  stable. A contributor offered packaging and testing help in the issue.
+  Containers must remain optional; no Docker requirement is introduced.
 - Clarify what a requested "sync profile export/import" would mean before
   planning it. A server database backup and a browser profile/chain export have
   different data and security requirements; the server cannot implement browser

@@ -5,6 +5,16 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.5 - 2026-12-05 17:32 CET (Europe/Zagreb)
+
+- Build with Go 1.27.4 and use the matching shared govulncheck. Merge Brave
+  upstream `76745a6` and refresh the inherited AWS module graph.
+- Update modernc SQLite to v1.64.0 with libc v1.80.1 and mattn to v1.14.53.
+  Both embed SQLite 3.54.1. Keep stable protobuf v1.36.12 and Go 1.26.0 as
+  the module's source minimum.
+- Prepare the first downloadable release with verified archives, an architecture
+  matrix, a checksum-verifying staging helper, and backup-first update guidance.
+
 ## 0.4.1 - 2026-11-20 08:49 CET (Europe/Zagreb)
 
 - Build and validate with [Go 1.26.11](https://go.dev/doc/devel/release#go1.26)

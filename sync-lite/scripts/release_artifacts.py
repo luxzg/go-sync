@@ -1,4 +1,4 @@
-"""Build and verify Linux amd64 handoffs from a clean committed checkout."""
+"""Build and verify Linux release archives from a clean committed checkout."""
 
 import fcntl
 import gzip
@@ -16,21 +16,28 @@ import tempfile
 
 LITE = Path(__file__).resolve().parent.parent
 ROOT = LITE.parent
-GO_VERSION = "go1.26.11"
+GO_VERSION = "go1.27.4"
 GO = Path.home() / "sdk" / GO_VERSION / "bin/go"
+TARGETS = {
+    "modernc": ("amd64", False),
+    "mattn": ("amd64", True),
+    **{f"modernc-{arch}": (arch, False) for arch in (
+        "386", "arm", "arm64", "loong64", "ppc64le", "riscv64", "s390x"
+    )},
+}
 DOCS = (
     "README.md", "DEVELOPMENT_SETUP.md", "MANUAL_TESTING.md", "CHANGELOG.md",
-    "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
+    "RELEASE_NOTES_0.5.md", "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
     "AGENTS.md", "TODO.md", "FINISHED_TASKS.md", "MAINTENANCE.md",
 )
 LEGAL = re.compile(r"^(licen[cs]e|copying|notice|copyright|patents)([._-].*)?$", re.I)
 
 
-def environment(cgo=False):
+def environment(cgo=False, arch="amd64"):
     result = {k: v for k, v in os.environ.items() if not k.startswith(("GO", "CGO_", "GIT_"))}
     result.update(
         GO=str(GO), GOENV="off", GOWORK="off", GOTOOLCHAIN="local",
-        GOOS="linux", GOARCH="amd64", GOAMD64="v1", CGO_ENABLED="1" if cgo else "0",
+        GOOS="linux", GOARCH=arch, GOAMD64="v1", GOARM="7", CGO_ENABLED="1" if cgo else "0",
         GOFLAGS="-mod=readonly", GOPROXY="off", CC="/usr/bin/gcc", CXX="/usr/bin/g++",
         PATH=f"{GO.parent}:{os.defpath}", PYTHONDONTWRITEBYTECODE="1",
         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
@@ -38,9 +45,9 @@ def environment(cgo=False):
     return result
 
 
-def run(args, *, cwd=LITE, cgo=False, binary=False):
+def run(args, *, cwd=LITE, cgo=False, arch="amd64", binary=False):
     return subprocess.check_output(
-        [str(arg) for arg in args], cwd=cwd, env=environment(cgo),
+        [str(arg) for arg in args], cwd=cwd, env=environment(cgo, arch),
         text=not binary, timeout=600,
     )
 
@@ -165,16 +172,19 @@ def verify(directory, revision, release):
         actual.add(name)
     if actual != expected:
         raise ValueError("Incomplete checksum manifest")
-    for backend in ("modernc", "mattn"):
-        details = manifest["binaries"][backend]
+    if set(manifest["binaries"]) != TARGETS.keys():
+        raise ValueError("Incomplete or unexpected release target matrix")
+    for target, (arch, cgo) in TARGETS.items():
+        details = manifest["binaries"][target]
         info = regular(directory / (details["file"] + ".build-info.txt")).read_text()
-        if info.splitlines()[0] != f"{details['file']}: {GO_VERSION}":
+        if info.partition("\n")[0] != f"{details['file']}: {GO_VERSION}":
             raise ValueError("Binary was not built with the pinned Go version")
         if f"vcs.revision={revision}" not in info or "vcs.modified=false" not in info:
             raise ValueError("Binary was not built from the clean release commit")
-        if "GOOS=linux" not in info or "GOARCH=amd64" not in info:
+        settings = {line.strip() for line in info.splitlines()}
+        if not {"build\tGOOS=linux", f"build\tGOARCH={arch}"} <= settings:
             raise ValueError("Unexpected binary target")
-        if f"CGO_ENABLED={'1' if backend == 'mattn' else '0'}" not in info:
+        if f"build\tCGO_ENABLED={int(cgo)}" not in settings:
             raise ValueError("Wrong SQLite backend build configuration")
         with tarfile.open(regular(directory / details["archive"]), "r:gz") as archive:
             names = set()
@@ -196,6 +206,8 @@ def verify(directory, revision, release):
             safe_name(member.name)
             if not (member.isfile() or member.isdir()):
                 raise ValueError("Unexpected source archive link or special file")
+            if {".agents", ".codex"} & PurePosixPath(member.name).parts:
+                raise ValueError("Private agent files are excluded from source archives")
             names.add(member.name)
         prefix = f"go-sync-lite-{release}-source/"
         if not {prefix + "LICENSE", prefix + "sync-lite/main.go", prefix + "command/command.go"} <= names:
@@ -215,16 +227,18 @@ def build():
         stage = Path(temporary)
         source_root = source_snapshot(stage / ".source-checkout", revision)
         source_lite = source_root / "sync-lite"
-        manifest = {"version": release, "revision": revision, "target": "linux/amd64", "binaries": {}}
+        manifest = {"version": release, "revision": revision, "go": GO_VERSION, "binaries": {}}
         infos = []
-        for backend in ("modernc", "mattn"):
-            filename = "sync-lite-linux-amd64" + ("-cgo" if backend == "mattn" else "")
+        for target, (arch, cgo) in TARGETS.items():
+            backend = "mattn" if cgo else "modernc"
+            label = f"linux-{arch}" + ("-cgo" if cgo else "")
+            filename = f"sync-lite-{label}"
             command = [GO, "build", "-trimpath", "-o", stage / filename]
-            if backend == "mattn":
+            if cgo:
                 command += ["-tags", "sqlite_cgo"]
-            run(command + ["."], cwd=source_lite, cgo=backend == "mattn")
-            identity = run([stage / filename, "--version"]).strip()
-            if f"sync-lite {release} (sqlite: {backend}; linux/amd64;" not in identity:
+            run(command + ["."], cwd=source_lite, cgo=cgo, arch=arch)
+            identity = f"sync-lite {release} (sqlite: {backend}; linux/{arch}; {GO_VERSION})"
+            if arch == "amd64" and run([stage / filename, "--version"]).strip() != identity:
                 raise ValueError("Wrong version/backend in built artifact")
             info = run([GO, "version", "-m", stage / filename])
             # Build metadata's first line otherwise contains the private staging path.
@@ -236,18 +250,21 @@ def build():
             requirements = sorted(set(re.findall(r"GLIBC_[0-9.]+", run(["readelf", "--version-info", stage / filename]))))
             if backend == "modernc" and "(NEEDED)" in native:
                 raise ValueError("Preferred modernc binary unexpectedly needs shared libraries")
-            manifest["binaries"][backend] = {
-                "file": filename, "archive": f"sync-lite-{release}-linux-amd64{'-cgo' if backend == 'mattn' else ''}.tar.gz",
-                "prefix": f"sync-lite-{release}-linux-amd64{'-cgo' if backend == 'mattn' else ''}/",
+            manifest["binaries"][target] = {
+                "file": filename, "archive": f"sync-lite-{release}-{label}.tar.gz",
+                "prefix": f"sync-lite-{release}-{label}/",
+                "target": f"linux/{arch}", "backend": backend,
+                "validation": "native smoke" if arch == "amd64" else "cross-build only",
                 "glibc_versions": requirements,
             }
-            (stage / (filename + ".runtime.txt")).write_text(identity + "\n\n" + native + "\nRequired symbol versions: " + ", ".join(requirements) + "\n")
+            status = manifest["binaries"][target]["validation"]
+            (stage / (filename + ".runtime.txt")).write_text(identity + f"\nValidation: {status}\n\n" + native + "\nRequired symbol versions: " + ", ".join(requirements) + "\n")
         notices = license_text(infos, source_lite)
         source_note = (f"sync-lite {release}\nSource commit: {revision}\n"
                        f"https://github.com/luxzg/go-sync/tree/{revision}\n"
                        "Original upstream: https://github.com/brave/go-sync\n"
                        "See the accompanying source archive and LICENSE.\n").encode()
-        for backend, details in manifest["binaries"].items():
+        for details in manifest["binaries"].values():
             files = [(name, regular(source_lite / name).read_bytes(), 0o644) for name in DOCS]
             files += [(f"deploy/{name}", regular(source_lite / "deploy" / name).read_bytes(), 0o644)
                       for name in ("sync-lite.env.example", "sync-lite.service.example")]
@@ -264,13 +281,21 @@ def build():
         with (stage / manifest["source_archive"]).open("wb") as stream:
             with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as compressed:
                 compressed.write(source_tar)
+        shutil.copyfile(regular(source_lite / "scripts/stage-release.sh"), stage / "stage-release.sh")
+        downloads = sorted([manifest["source_archive"], "stage-release.sh"] + [
+            details["archive"] for details in manifest["binaries"].values()
+        ])
+        (stage / "SHA256SUMS.downloads").write_text("".join(
+            f"{sha(stage / name)}  {name}\n" for name in downloads
+        ))
         manifest["files"] = sorted(path.name for path in stage.iterdir() if path.is_file())
         (stage / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         (stage / "SHA256SUMS").write_text("".join(f"{sha(stage / name)}  {name}\n" for name in manifest["files"] + ["release-manifest.json"]))
         verify(stage, revision, release)
         # Run the existing isolated smoke against these exact packaged binaries.
         with tempfile.TemporaryDirectory(prefix="sync-lite-release-smoke-") as smoke:
-            for backend, details in manifest["binaries"].items():
+            for backend in ("modernc", "mattn"):
+                details = manifest["binaries"][backend]
                 with tarfile.open(stage / details["archive"], "r:gz") as archive:
                     with archive.extractfile(details["prefix"] + "sync-lite") as source:
                         target = Path(smoke) / backend
@@ -292,7 +317,7 @@ def build():
 def main():
     if len(sys.argv) == 1:
         print("Usage: ./scripts/release-artifacts.sh {build|verify|test}")
-        print(f"Clean committed source; {GO_VERSION} from ~/sdk/; Linux amd64 only.")
+        print(f"Clean committed source; {GO_VERSION} from ~/sdk/; Linux target matrix.")
         print("Writes ignored dist/ and owned temporary fixtures; never deploys or uploads.")
         return
     if len(sys.argv) != 2 or sys.argv[1] not in {"build", "verify", "test"}:

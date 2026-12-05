@@ -2,19 +2,49 @@
 
 Minimal Brave Sync server implementation for small self-hosted setups.
 
-**Version 0.4.1** builds with Go 1.26.11 for upstream security fixes. See the
-[changelog](CHANGELOG.md) for the patch and the [0.4 release notes](RELEASE_NOTES_0.4.md)
-for the audit fixes it carries forward. Real-browser validation remains an
-operator step.
+**Version 0.5** is the first downloadable release. It uses Go 1.27.4, updates
+both SQLite drivers, and incorporates the reviewed Brave upstream changes.
+See the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES_0.5.md).
 
 This is a fork of https://github.com/brave/go-sync.
 All custom modifications are contained within `/sync-lite/`; official upstream
 updates may also be merged into the fork.
 
 Get the source from [luxzg/go-sync](https://github.com/luxzg/go-sync/tree/master/sync-lite).
-Supported server target: **Debian/Ubuntu Linux x86-64**. ARM and MIPS are currently
-unverified. An [experimental MIPS build option](#experimental-mips-build) is
-available for community testing.
+Supported server target: **Debian/Ubuntu Linux x86-64**. Other Linux builds are
+available for community testing. See the [download table](#download-a-release)
+and [experimental MIPS build option](#experimental-mips-build).
+
+## Download A Release
+
+Get the archive and `SHA256SUMS.downloads` from the
+[GitHub release](https://github.com/luxzg/go-sync/releases/tag/v0.5).
+The static archive needs no Go installation or external database service.
+
+| Server | Archive suffix | Validation |
+| --- | --- | --- |
+| Linux x86-64 | `linux-amd64` | Preferred static build, native automated tests and packaged smoke |
+| Linux x86-64 | `linux-amd64-cgo` | Optional mattn driver, native automated tests and packaged smoke. See bundled `RUNTIME.txt` for system library requirements |
+| Linux ARM64 / ARMv7 | `linux-arm64` / `linux-arm` | Experimental static cross-builds |
+| Linux x86 (32-bit), LoongArch64, POWER little-endian, RISC-V 64-bit, IBM Z | `linux-386`, `linux-loong64`, `linux-ppc64le`, `linux-riscv64`, `linux-s390x` | Experimental static cross-builds |
+
+For an x86-64 static download, run this beside the downloaded files:
+
+```bash
+awk '$2 == "sync-lite-0.5-linux-amd64.tar.gz" { print; found=1 } END { if (!found) exit 1 }' SHA256SUMS.downloads > sync-lite.sha256 &&
+  sha256sum --strict -c sync-lite.sha256 &&
+  tar -xzf sync-lite-0.5-linux-amd64.tar.gz
+./sync-lite-0.5-linux-amd64/sync-lite --version
+```
+
+Continue only after checksum verification succeeds. The expected version is
+`sync-lite 0.5` with Go `go1.27.4`. For another target, use its exact asset name.
+On a Linux host with Bash and curl, you can also download and review the
+[release staging script](https://github.com/luxzg/go-sync/releases/download/v0.5/stage-release.sh),
+then run `bash stage-release.sh v0.5` as your ordinary user. It detects the
+architecture, validates the selected archive, and prints the path to the
+staged binary. Use that path in the [install](#deploy-on-debianubuntu-start-to-end)
+or [backup-first update](#upgrade-to-05) steps.
 
 ## Documentation
 - [Agent guidance](AGENTS.md): scope, accepted decisions, safety, and workflow.
@@ -36,11 +66,10 @@ Upstream repository changes are reviewed separately from release tags. See the
 [upstream-sync policy](AGENTS.md#syncing-the-fork-with-upstream).
 
 ## Version
-- Current version: `0.4.1` (2026-11-20), prepared for operator validation
+- Current version: `0.5` (2026-12-05)
 - Last operator-tested release: `0.3.1` (2026-10-19)
 
-Documentation updates do not change the binary version. The next normal release
-after the `0.4` series will be `0.5`. Minor versions count upward as
+Documentation updates do not change the binary version. Minor versions count upward as
 integers, so `0.9` is followed by `0.10`.
 
 Print the binary version and selected backend without opening a database:
@@ -52,20 +81,20 @@ Print the binary version and selected backend without opening a database:
 Version `0.4` addresses the audit's storage ordering, tag/accounting, protocol
 validation, HTTP limits, shutdown, expiry, cache and test-safety findings. It adds
 one small clock table without rewriting existing entities. Existing users should
-keep the preferred default build and follow the [upgrade guide](#upgrade-to-04).
+keep the preferred default build and follow the [upgrade guide](#upgrade-to-05).
 Both endpoint aliases, authentication, config and optional diagnostics remain.
 
 ## Choose A SQLite Build
 
 Build from `go-sync/sync-lite/`. The module's source minimum is Go 1.26.0.
-Use Go 1.26.11 or a newer supported security-patched release for deployment builds.
+The release workflow pins Go 1.27.4 for deployment builds.
 
 | Build | Selection | Validation |
 | --- | --- | --- |
 | **Preferred: modernc** | Default; no C compiler required | Tested on Linux x86-64, including automated sync, HTTP/HTTPS, restart, and upgrade checks |
 | Optional: mattn/go-sqlite3 | `-tags sqlite_cgo`, CGO and a C compiler required | Same checks passed on Linux x86-64; MIPS compilation and router operation remain untested here |
 
-For the preferred Linux x86-64 binary:
+For the preferred Linux x86-64 binary, with your chosen Go SDK on `PATH`:
 
 ```bash
 ./scripts/check.sh
@@ -93,7 +122,7 @@ backends and versioned binary/source archives with:
 ./scripts/release-artifacts.sh verify
 ```
 
-The fixed helper uses installed Go 1.26.11 under `~/sdk/` and writes only ignored
+The fixed helper uses installed Go 1.27.4 under `~/sdk/` and writes only ignored
 `dist/` outputs and owned temporary fixtures. It runs HTTP/HTTPS restart/signal
 smoke checks against the exact archived binaries before publishing local outputs.
 It does not deploy or publish a GitHub release. See
@@ -103,18 +132,19 @@ and effects. The output set is:
 - `dist/sync-lite-linux-amd64`: preferred static modernc binary.
 - `dist/sync-lite-linux-amd64-cgo`: optional mattn binary, requiring compatible
   system libraries; inspect its `.runtime.txt` report before using it elsewhere.
-- `dist/sync-lite-0.4.1-linux-amd64.tar.gz` and
-  `dist/sync-lite-0.4.1-linux-amd64-cgo.tar.gz`: binaries plus docs, sanitized service/
+- `dist/sync-lite-0.5-linux-*.tar.gz`: binaries plus docs, sanitized service/
   env examples, source references, license notices and build/runtime information.
-- `dist/go-sync-lite-0.4.1-source.tar.gz`: the committed fork source, including
+- `dist/go-sync-lite-0.5-source.tar.gz`: the committed fork source, including
   reused parent packages; no Git history or untracked/ignored runtime files.
 - `dist/SHA256SUMS` and `dist/release-manifest.json`: integrity, source commit
-  and artifact identity. Raw binaries also have individual checksum/build reports.
+  and artifact identity. `dist/SHA256SUMS.downloads` covers the downloadable
+  binary and source archives. Raw binaries have individual checksum/build reports.
 
 Use the preferred static binary for normal Debian/Ubuntu upgrades. From `dist/`,
 `sha256sum -c SHA256SUMS` checks the complete output set. An archive is not an
 installer: preserve existing config, certificates, SQLite files and backups;
-follow the [upgrade guide](#upgrade-to-04). MIPS/ARM artifacts are not included.
+follow the [upgrade guide](#upgrade-to-05). MIPS requires a compatible external
+cross-compiler and is a source-build option.
 
 ### Experimental MIPS Build
 
@@ -336,12 +366,11 @@ This is the tested first-install flow for a small self-hosted setup. For an
 existing installation, read [Upgrading Safely](#upgrading-safely) before replacing
 anything.
 
-The steps assume a compatible Linux binary has already been built or obtained.
-Go is needed only on the build machine. Start with
-[clone, run, test, and build](DEVELOPMENT_SETUP.md#clone-run-test-and-build), using
-this fork rather than the original Brave repository. You can build on the server
-if Go is installed there, or copy a compatible binary from another build machine.
-`go run .` is useful for development; systemd runs the compiled binary below.
+Start by [downloading and verifying a compatible archive](#download-a-release).
+If building from source, follow
+[clone, run, test, and build](DEVELOPMENT_SETUP.md#clone-run-test-and-build).
+Go is needed only on the build machine. The systemd unit runs the compiled
+binary below.
 
 ### 1) Prepare DNS/network/certificate
 1. Get a domain and point it to your server.
@@ -353,13 +382,11 @@ local and do not expose it publicly. `:8295` listens on available interfaces, no
 only localhost; restrict access during the HTTP test.
 
 ### 2) Download or copy `sync-lite` binary
-When built with the preferred helper, copy its output under the installed name:
+From the extracted archive on the server, install the verified binary. Adjust
+the path if you used the staging script or copied a verified local build.
 
 ```bash
-scp dist/sync-lite-linux-amd64 user@server:/tmp/sync-lite
-ssh user@server
-sudo mv /tmp/sync-lite /usr/local/bin/sync-lite
-sudo chmod +x /usr/local/bin/sync-lite
+sudo install -m 0755 ./sync-lite-0.5-linux-amd64/sync-lite /usr/local/bin/sync-lite
 ```
 
 ### 3) Create service user and directories
@@ -525,45 +552,47 @@ Automation of live backup/update operations remains tracked in [TODO.md](TODO.md
 <a id="upgrade-from-02-or-03-to-031"></a>
 <a id="upgrade-to-04"></a>
 
-### Upgrade From 0.2, 0.3, 0.3.1 Or 0.4 To 0.4.1
+### Upgrade To 0.5
 
 **Keep your existing sync chain, SQLite database, env file, certificate paths,
 and systemd unit. The clock table is added automatically; no database export/import
 or client reset is needed.** Use the preferred modernc build for existing servers.
 Review the [storage/expiry changes and limitations](#04-storage-compatibility)
 first. Do not replace your configuration or certificate files with examples.
-The 0.4.1 security rebuild retains the 0.4 schema. To pick up the Go fixes on
-an installed server, replace the binary and restart the service.
+Version 0.5 retains the 0.4 schema. Replace the binary and restart the service
+to pick up the updated runtime and SQLite libraries.
 
-Automated checks use actual `0.2`, `0.3`, `0.3.1` and `0.4` source to create synthetic
+Automated checks use actual `0.2`, `0.3`, `0.3.1`, `0.4` and `0.4.1` source to create synthetic
 databases, independently upgrade clean/committed-WAL fixtures through each
 current driver, and reopen/read/write with the old version. They compare original
 schema and records (including exact BLOB/NULL values), exercise datastore
 write/readback, integrity and cross-driver reopen. Only the clock table is an
 allowed schema addition. Back up your own installation before applying the update.
 
-1. Build `0.4.1` on the development machine with the pinned SDK and transfer it to the server:
+1. [Download and verify the release](#download-a-release), or build it on the
+   development machine with the pinned SDK and transfer it to the server:
 
 ```bash
 ./scripts/validate-remediation.sh build
-scp dist/sync-lite-linux-amd64 user@server:/tmp/sync-lite-0.4.1
+scp dist/sync-lite-linux-amd64 user@server:/tmp/sync-lite-0.5
 ```
 
 2. On the server, check the candidate before stopping the service:
 
 ```bash
-chmod +x /tmp/sync-lite-0.4.1
-/tmp/sync-lite-0.4.1 --version
+chmod +x /tmp/sync-lite-0.5
+/tmp/sync-lite-0.5 --version
 ```
 
-Expected: `sync-lite 0.4.1`, backend `modernc`, target `linux/amd64`, Go `go1.26.11`.
+Expected for the preferred build: `sync-lite 0.5`, backend `modernc`, target
+`linux/amd64`, Go `go1.27.4`. Substitute your verified download path if used.
 
 3. Stop the service and make a private backup of the working installation:
 
 ```bash
 sudo systemctl stop sync-lite
 sudo install -d -m 0700 /var/backups/sync-lite
-backup_dir="$(sudo mktemp -d /var/backups/sync-lite/pre-0.4.1.XXXXXXXX)"
+backup_dir="$(sudo mktemp -d /var/backups/sync-lite/pre-0.5.XXXXXXXX)"
 sudo cp -a /var/lib/sync-lite "$backup_dir/state"
 sudo cp -a /etc/sync-lite "$backup_dir/config"
 sudo cp -a /usr/local/bin/sync-lite "$backup_dir/sync-lite-previous"
@@ -577,19 +606,19 @@ the same time.
 4. Replace only the binary and start the existing unit:
 
 ```bash
-sudo install -m 0755 /tmp/sync-lite-0.4.1 /usr/local/bin/sync-lite
+sudo install -m 0755 /tmp/sync-lite-0.5 /usr/local/bin/sync-lite
 /usr/local/bin/sync-lite --version
 sudo systemctl start sync-lite
 sudo systemctl status sync-lite
 journalctl -u sync-lite -n 50 --no-pager
 ```
 
-5. Confirm the startup log reports `0.4.1` and verify that your existing Brave
+5. Confirm the startup log reports `0.5` and verify that your existing Brave
    clients resume synchronization using the [two-device checklist](MANUAL_TESTING.md).
    Their server URL stays the same.
 
 If an update fails, stop the service before further action. The test matrix
-verified reopening these synthetic databases with `0.2`, `0.3`, `0.3.1` and `0.4`.
+verified reopening these synthetic databases with `0.2`, `0.3`, `0.3.1`, `0.4` and `0.4.1`.
 Binary-only rollback also restores the previous binary's embedded Go runtime
 and cannot undo normal TTL expiration. Keep the backup and ask for help if your
 database or configuration differs; do not restore or replace user data

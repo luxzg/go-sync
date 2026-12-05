@@ -89,7 +89,7 @@ This followed 0.3's optional mattn/MIPS build path; modernc remains preferred.
 merged/pushed to `master` (`da0c613`), with Linux x86-64 binaries/packages verified.
 The last operator-confirmed server is 0.3.1; no 0.4 browser or MIPS result was reported.
 **Intended next steps:** First, operator backup-first upgrade to the current
-0.4.1 rebuild and two-device tests with the existing database/chain; then collect
+0.5 release and two-device tests with the existing database/chain; then collect
 the reporter's MIPS build/runtime feedback.
 Historical tokens stay unrepaired by agreement; optional backlog work was not selected.
 See [manual checks](MANUAL_TESTING.md), [release evidence](AUDIT_REMEDIATION.md) and [TODO](TODO.md).
@@ -102,20 +102,19 @@ approved merely because they appear in planning records. Ordinary completed
 passes follow AGENTS' standing commit/push rule unless the user holds them.
 
 For code work, first check installed SDKs in the shared location and inspect
-the relevant source/helpers. Go 1.26.11 is the current helper pin for the
-0.4.1 security rebuild. Review any future pin
+the relevant source/helpers. Go 1.27.4 is the current release and validation
+helper pin. Review any future pin
 change deliberately; do not run builds/scans or update dependencies during docs-only
-work. The November checks did not refresh the October upstream/driver release
-review; its next action remains in [maintenance TODOs](TODO.md#p2-maintenance-and-operations).
+work. The December upstream and driver refresh is recorded in [MAINTENANCE.md](MAINTENANCE.md).
 
 A clone contains committed source/docs, not ignored binaries, private working
 state or the old chat. November's successful packaging is historical evidence,
 not proof that `dist/` exists or still verifies on another machine. During an
 authorized release pass, build and verify the intended clean committed revision
 with the release helper below. A docs-only update requires no rebuild and must
-not be advertised as a rebuilt artifact. No GitHub Release upload, CI publishing
-pipeline or automated production backup/update helper is currently documented
-as implemented. Use the README's operator-controlled upgrade procedure.
+not be advertised as a rebuilt artifact. GitHub releases are published separately
+from the local package build. There is no CI publishing or automatic production
+backup/update workflow. Use the README's operator-controlled upgrade procedure.
 
 ## Prerequisites
 
@@ -128,14 +127,14 @@ git --version
 go version
 ```
 
-Source builds require Go **1.26 or newer**. Use a maintained patch release;
-Use Go 1.26.11 or a newer supported security-patched release for deployment builds.
+Source builds declare Go **1.26.0** as the module minimum. Release and validation
+helpers select Go 1.27.4.
 Check the selected compiler rather than assuming which installation is active.
 See [MAINTENANCE.md](MAINTENANCE.md) for the dated toolchain record.
 
 In the maintainer's shared workspace, agents use Go installations under `~/sdk/`
 and check compatible newer installed versions before code passes. The fixed
-helper currently selects `~/sdk/go1.26.11/bin/go`. Review and validate compiler
+helper currently selects `~/sdk/go1.27.4/bin/go`. Review and validate compiler
 changes before updating that pin; do not silently fall back to system Go.
 Shared optional UI tooling is at `~/dev/playwright-tools`; sync-lite has no web
 UI and does not require Playwright for server tests.
@@ -146,7 +145,7 @@ prerequisites on Debian/Ubuntu if missing:
 ```bash
 sudo apt update
 sudo apt install -y git ca-certificates build-essential shellcheck python3 openssl
-go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 ```
 
 Ensure the chosen Go installation and Go's binary directory are on `PATH`.
@@ -161,7 +160,7 @@ Codex, Go generators, and development linters are not runtime requirements.
 
 Clone **this fork**, which includes both the reused upstream sources and
 `sync-lite/`. A clone of `brave/go-sync` alone does not include sync-lite.
-Use this fork's `master` to build the current 0.4.1 security patch.
+Use this fork's `master` for development or tag `v0.5` for the release source.
 In a directory where you want the source checkout:
 
 ```bash
@@ -216,8 +215,9 @@ possible with Go installed, but the production unit runs the binary, not `go run
 The 0.4 remediation series uses `./scripts/validate-remediation.sh` as a stable
 approval entry point. With no arguments it prints usage; fixed modes `check`,
 `smoke`, `upgrades`, `supplemental`, `build`, and `security` call the existing
-helpers using installed Go 1.26.11 from `~/sdk/go1.26.11`. `upgrades` covers
-actual 0.2, 0.3, 0.3.1 and 0.4 source baselines. No mode accepts arbitrary commands,
+helpers using installed Go 1.27.4 from `~/sdk/go1.27.4`. Its security mode uses
+`~/sdk/go-tools/go1.27.4/govulncheck`. The upgrade matrix covers actual 0.2, 0.3,
+0.3.1, 0.4 and 0.4.1 source baselines. No mode accepts arbitrary commands,
 database paths or revisions, installs tools, or deploys. Build/cache writes,
 owned temporary files and loopback processes are the existing helpers' effects;
 security also queries the vulnerability database. Review the compiler pin when
@@ -274,7 +274,7 @@ service sources or writing a test file into the checkout. Run it separately from
 It has no production database input, repair mode, or deployment step.
 
 The fixed remediation helper's `upgrades` mode checks actual `0.2`, `0.3`,
-`0.3.1` and `0.4` independently, using fresh clean/WAL fixtures for each backend, plus a
+`0.3.1`, `0.4` and `0.4.1` independently, using fresh clean/WAL fixtures for each backend, plus a
 cross-driver sequence. Each stage verifies original data before writing through
 its actual datastore and reading the new payload back. Older test executables
 also verify read/write reopen. Only the added clock table is exempted from the
@@ -313,15 +313,15 @@ Run from a clean, committed `master` checkout:
 ```
 
 With no arguments the helper prints usage only. These are fixed modes, not an
-arbitrary command or database wrapper. It selects `~/sdk/go1.26.11/bin/go`, Linux
-amd64 and the existing two backend settings; no system Go fallback or package
+arbitrary command or database wrapper. It selects `~/sdk/go1.27.4/bin/go` and the
+fixed Linux target matrix; no system Go fallback or package
 installation. Prerequisites are the SDK, cached verified modules, Python 3,
 GCC, binutils (`readelf`) and the existing smoke requirements (OpenSSL). Missing
 modules fail offline rather than rewriting module records or upgrading packages.
 
 `build` compiles from an isolated checkout of the selected committed revision;
 ignored files or tracked local changes hidden by index flags cannot enter it.
-It refreshes both raw binaries and prepares versioned `.tar.gz` handoffs,
+It refreshes the raw binaries and prepares versioned `.tar.gz` handoffs,
 committed-source archive, linked-module/Go license notices, source links,
 build/runtime reports and checksums in ignored `dist/`. It rejects a dirty
 checkout, unsafe output symlinks, unexpected source identity and mismatched
@@ -329,12 +329,14 @@ archive binaries. Only intended committed files are included; local `.env`,
 SQLite state, Git metadata, private work and credentials are not packaged.
 The publication checksum is written last, so a partial set does not pass verify.
 
-Both exact archived binaries pass the existing synthetic HTTP/HTTPS, signal,
+Both exact amd64 archived binaries run through the synthetic HTTP/HTTPS, signal,
 restart and persistence smoke before local publication. The preferred modernc
 binary must have no shared-library dependencies. The optional mattn build uses
 the local C toolchain; its required GLIBC symbol versions and dynamic-library
 report are in `.runtime.txt`/packaged `RUNTIME.txt`, not an assumption of universal
-Debian/Ubuntu compatibility. This is not MIPS/ARM hardware validation.
+Debian/Ubuntu compatibility. Static Linux cross-builds get target metadata and
+linkage checks. Cross-build success does not establish hardware or browser sync
+compatibility. The matrix does not produce a MIPS package.
 
 `verify` rechecks checksums, source revision, build identity, target/backend,
 safe archive structure and packaged/raw binary equality without installing or
@@ -342,6 +344,9 @@ running a service. `test` uses only synthetic temporary files for helper
 regressions. The helper never tags, uploads, deploys, installs, changes services
 or touches production state. Finish commits before final packaging to embed the
 clean final revision. Local artifacts remain ignored, not pushed as source.
+For authorized publication, tag that exact revision. Upload the versioned
+binary and source archives, manifest, `stage-release.sh` and `SHA256SUMS.downloads`.
+Verify the uploaded asset set and integrity before publishing the draft.
 The regular `check.sh` also runs the packaging helper regressions, including
 the ignored/index-hidden source-input case; no application is built by that
 test mode itself.
@@ -373,9 +378,8 @@ Sanitized `.env.example` templates remain tracked.
 - Require the [data-safety checks](README.md#upgrading-safely) before binary or
   SQLite updates. Use synthetic prior-version fixtures, establish migration and
   rollback compatibility, and back up consistent real state before deployment.
-- The current version is `0.4.1` on `master`, with operator/browser validation pending;
-  the last field-tested release is `0.3.1`. After 0.4, normal releases advance to
-  `0.5`. Docs-only changes keep the version.
+- The current version is `0.5`, with operator/browser validation pending;
+  the last field-tested release is `0.3.1`. Docs-only changes keep the version.
   Prepend dated changelog entries with time and timezone. Review intended changes
   with `git diff --check` and `git status --short`. Standing user authorization
   covers committing and pushing completed authorized passes unless explicitly

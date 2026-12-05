@@ -18,7 +18,7 @@ references are read-only guidance.
 - For storage/protocol, upgrade or release work, also read
   [LEGACY_TOKENS.md](LEGACY_TOKENS.md), [MANUAL_TESTING.md](MANUAL_TESTING.md),
   [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) and
-  [RELEASE_NOTES_0.4.md](RELEASE_NOTES_0.4.md). Follow the current authority map
+  [RELEASE_NOTES_0.5.md](RELEASE_NOTES_0.5.md). Follow the current authority map
   rather than reviving an older candidate-stage instruction.
 - Follow the installed skill's full `references/AGENT_RULES.md` and applicable
   `references/VALIDATION_AND_OPERATIONS.md` sections, subject to higher-priority
@@ -190,21 +190,22 @@ references are read-only guidance.
   user approval. See [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). Keep the
   historical per-finding commits; do not rewrite or squash their evidence.
 
-- Current version is `0.4.1`, dated 2026-11-20, on `master`, prepared for operator testing.
+- Current version is `0.5`, dated 2026-12-05. See the release notes for validation scope.
   Last operator-tested release remains `0.3.1` (2026-10-19); never imply the
   version is already deployed. Documentation-only updates do not bump version.
 - The user explicitly accepts unrepaired historical tokens for 0.4. No replay,
   retimestamping, chain reset or private-data work is part of release preparation.
   The approved fork-local merge is not a fresh upstream merge or a deployment.
 - `scripts/release-artifacts.sh` is the fixed build/verify/test entry point for
-  Linux amd64 release archives, source, notices and integrity/build/runtime
-  reports. It requires clean committed source and installed Go 1.26.11 from
+  Linux release archives, source, notices and integrity/build/runtime
+  reports. It requires clean committed source and installed Go 1.27.4 from
   `~/sdk/`; inspect it before use. Final artifacts must match the final committed
   revision. Outputs stay ignored in `dist/`; do not force-add binaries. The helper
-  never tags, publishes GitHub releases, deploys or reads live data. Both archived
-  binaries receive synthetic smoke checks; use static modernc by default and
-  review optional mattn's native-runtime requirements before deployment.
-- The 1.26.11 helper pin preserves the 0.4.1 security rebuild's toolchain. Review
+  never tags, publishes GitHub releases, deploys or reads live data. Both amd64
+  archives receive synthetic smoke checks. Other architectures are experimental.
+  Use static modernc by default and check optional mattn's runtime requirements.
+- The 1.27.4 helper pin preserves the release toolchain. Use the shared scanner
+  under `~/sdk/go-tools/go1.27.4/govulncheck` for this SDK. Review
   newer installed SDKs at the next code/maintenance pass,
   then deliberately update pins and rerun compatibility checks if adopted.
   Do not change the language minimum just to match a locally installed compiler.
@@ -214,13 +215,11 @@ references are read-only guidance.
   does not rebuild binaries or prove their current presence/integrity. Future
   authorized distribution must select and verify its intended committed source;
   do not relabel an older artifact as built from a newer documentation commit.
-- The authorized local follow-ups add tests, a fixed `followups` validation mode
-  and the [legacy-token strategy](LEGACY_TOKENS.md), not runtime changes. Keep
-  version 0.4; historical replay/cursors require a separate explicit protocol/
+- The 0.4 local follow-ups added tests, a fixed `followups` validation mode
+  and the [legacy-token strategy](LEGACY_TOKENS.md). Historical replay/cursors require a separate explicit protocol/
   data-safety pass. Do not mistake characterization tests of known omissions for
   a claim that they are repaired, or expand this scope into optional backlog work.
-- Code changes require a version change. After the `0.4` series, the next normal
-  release is `0.5`. Components are integers:
+- Code changes require a version change. Components are integers:
   `0.9` is followed by `0.10`, not automatically `1.0`.
 - Prepend CHANGELOG entries, newest first, including documentation-only changes.
   Use `## docs - YYYY-MM-DD HH:MM TZ (timezone)` or the version in place of

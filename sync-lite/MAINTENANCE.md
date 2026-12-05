@@ -1,5 +1,27 @@
 # Maintenance Record
 
+## 2026-12-05: sync-lite 0.5 Release Preparation
+
+Reviewed 23 new official Brave commits since `71f27af` and merged
+[`76745a6`](https://github.com/brave/go-sync/commit/76745a639255f81c5a4a3d5093d6a3f0fa53f50e)
+with operator approval. Parent sync-command changes and inherited AWS module
+updates came from that merge. All custom release changes stay in `sync-lite/`.
+
+The build/validation pin is Go 1.27.4; the module minimum remains 1.26.0.
+Modernc v1.64.0 uses its required libc v1.80.1; the optional mattn backend uses
+v1.14.53. Both select embedded SQLite 3.54.1. Protobuf remains v1.36.12.
+No Node runtime is required. The shared govulncheck 1.10.0 found no reachable
+vulnerabilities in either Go configuration, using the database dated
+2026-12-04 21:12:45 UTC. That result does not cover every native SQLite issue.
+
+The full check passed, including both race suites, formatting, ShellCheck, vet,
+the invalid-CGO guard, and module verification. The upgrade matrix passed on
+isolated clean and committed-WAL databases from 0.2, 0.3, 0.3.1, 0.4, and 0.4.1.
+The [release notes](RELEASE_NOTES_0.5.md) distinguish native checks from
+experimental cross-builds. No production
+data upgrade, legacy-token replay, or existing-browser-profile change is part
+of release preparation. Review again monthly or after relevant advisories.
+
 ## 2026-11-20: Go 1.26.11 Security Rebuild
 
 Selected the installed Linux amd64 Go 1.26.11 SDK for 0.4.1 release builds and
