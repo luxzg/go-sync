@@ -46,6 +46,42 @@ architecture, validates the selected archive, and prints the path to the
 staged binary. Use that path in the [install](#deploy-on-debianubuntu-start-to-end)
 or [backup-first update](#upgrade-to-05) steps.
 
+### Install Or Update With One Command
+
+For the standard Debian/Ubuntu x86-64 systemd layout, the optional operator
+helper uses the existing tagged binary releases. It needs Python 3.10+ and
+curl on the server, not Go. Download and review the script from this fork;
+install the reviewed copy once so the privileged script stays root-owned:
+
+```bash
+curl -fLO https://raw.githubusercontent.com/luxzg/go-sync/master/sync-lite/scripts/sync-lite-admin.py
+less sync-lite-admin.py
+sudo install -o root -g root -m 0755 sync-lite-admin.py /usr/local/sbin/sync-lite-admin
+```
+
+Run **one** of these from your normal administrator account, not from a root
+login shell:
+
+```bash
+sudo /usr/local/sbin/sync-lite-admin install v0.5
+```
+
+```bash
+sudo /usr/local/sbin/sync-lite-admin update v0.5
+```
+
+`install` refuses to overwrite an existing setup. It starts a fresh service
+at `http://localhost:8295/`; configure the domain, TLS and network access
+separately before using remote clients. `update` checks the current service
+and refuses downgrades and unsupported custom layouts. It downloads, checks
+and inspects the exact requested release before stopping the service. It saves
+the SQLite state (including any WAL), config and old binary to a new private
+backup, replaces only the binary, then confirms systemd is running it. It does
+nothing if the requested version is already running. A failed operation does
+not restore a database automatically. Read the error and backup path before
+retrying; use the [manual update guide](#upgrade-to-05) for custom installations
+or recovery. No self-update or periodic upgrade is enabled.
+
 ## Documentation
 - [Agent guidance](AGENTS.md): scope, accepted decisions, safety, and workflow.
 - [Development setup](DEVELOPMENT_SETUP.md): clone, run, test, and build instructions.
@@ -546,7 +582,9 @@ migration, but that does not make later SQLite upgrades safe without checks.
    automatic update or test cleanup.
 
 Automated synthetic upgrade checks are available in `scripts/test-upgrade.sh`.
-Automation of live backup/update operations remains tracked in [TODO.md](TODO.md).
+The optional [operator helper](#install-or-update-with-one-command) performs
+these steps for a standard installation. The manual steps remain available
+for custom layouts and troubleshooting.
 
 <a id="upgrade-from-02-to-03"></a>
 <a id="upgrade-from-02-or-03-to-031"></a>

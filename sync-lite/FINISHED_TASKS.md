@@ -5,6 +5,12 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- On 2026-12-05, the operator backed up and updated the live system from 0.3.1
+  to 0.5 and confirmed the running process reported Go 1.27.4. This verifies
+  startup, not browser synchronization. Added a separate downloadable
+  install/update helper for the standard systemd layout. Its archive, layout,
+  and backup ordering tests use synthetic fixtures; no live helper run claimed.
+
 - On 2026-12-05, prepared the first downloadable release, `0.5`. Merged the
   reviewed Brave revision `76745a6`, adopted Go 1.27.4 and SQLite 3.54.1 on both
   drivers, and added a Linux package matrix and checksum-verified staging

@@ -5,6 +5,12 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## docs - 2026-12-05 18:16 CET (Europe/Zagreb)
+
+- Document the standalone install/update helper for existing `v0.5` assets.
+  The published release files and Go binary version are unchanged.
+- Record the operator-confirmed 0.5 startup and defer any self-update feature.
+
 ## 0.5 - 2026-12-05 17:32 CET (Europe/Zagreb)
 
 - Build with Go 1.27.4 and use the matching shared govulncheck. Merge Brave

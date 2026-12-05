@@ -327,7 +327,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in {"build", "verify", "test"}:
         raise ValueError("Expected one fixed mode: build, verify or test")
     if sys.argv[1] == "test":
-        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(LITE / "testdata"), "-p", "test_release_artifacts.py"], check=True, env=environment())
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(LITE / "testdata"), "-p", "test_*.py"], check=True, env=environment())
         return
     if (LITE / "dist").is_symlink():
         raise ValueError("Refusing a symlinked dist directory")
