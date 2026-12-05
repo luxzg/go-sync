@@ -193,6 +193,10 @@ references are read-only guidance.
 - Current version is `0.5`, dated 2026-12-05. See the release notes for validation scope.
   Last operator-tested release remains `0.3.1` (2026-10-19); never imply the
   version is already deployed. Documentation-only updates do not bump version.
+- Use `scripts/github-release.py` only for authorized GitHub publication, after
+  a successful local package build and verify. Its fixed modes check the target,
+  push the branch and tag, upload a draft, check remote asset digests, and publish.
+  The helper never deploys or grants authorization for those actions.
 - The user explicitly accepts unrepaired historical tokens for 0.4. No replay,
   retimestamping, chain reset or private-data work is part of release preparation.
   The approved fork-local merge is not a fresh upstream merge or a deployment.

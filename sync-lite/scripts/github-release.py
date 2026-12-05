@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Publish the verified sync-lite release for the current committed master."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+import release_artifacts as artifacts
+
+REPO = "luxzg/go-sync"
+REMOTE_URLS = {f"git@github.com:{REPO}.git", f"https://github.com/{REPO}.git"}
+BRANCH = "refs/heads/master"
+MODES = ("check", "push-tag", "draft", "verify", "publish")
+ENV = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")
+
+
+def command(*args):
+    return subprocess.check_output(args, cwd=artifacts.ROOT, env=ENV, text=True, timeout=600).strip()
+
+
+def api(endpoint):
+    return json.loads(command("gh", "api", "--hostname", "github.com", f"repos/{REPO}{endpoint}"))
+
+
+def preflight():
+    for opts in (("--all",), ("--push", "--all")):
+        urls = command("git", "remote", "get-url", *opts, "origin").splitlines()
+        if len(urls) != 1 or urls[0] not in REMOTE_URLS:
+            raise ValueError(f"origin must point only to {REPO}")
+    if command("git", "symbolic-ref", "HEAD") != BRANCH:
+        raise ValueError("Release only from the fork's master branch")
+    repo = api("")
+    if (repo["full_name"], repo["default_branch"], repo["visibility"]) != (REPO, "master", "public"):
+        raise ValueError("Unexpected GitHub repository, branch or visibility")
+
+
+def asset_paths(directory, version):
+    names = [f"sync-lite-{version}-linux-{arch}{'-cgo' if cgo else ''}.tar.gz"
+             for arch, cgo in artifacts.TARGETS.values()]
+    names += [f"go-sync-lite-{version}-source.tar.gz", "SHA256SUMS.downloads",
+              "release-manifest.json", "stage-release.sh"]
+    return {name: artifacts.regular(directory / name) for name in names}
+
+
+def check_assets(remote_assets, expected, *, complete):
+    present = set()
+    for item in remote_assets:
+        name = item["name"]
+        if name in present or name not in expected:
+            raise ValueError("Unexpected or duplicate GitHub release asset")
+        if item["state"] != "uploaded" or item.get("digest") != f"sha256:{expected[name]}":
+            raise ValueError(f"GitHub asset is incomplete or checksum differs: {name}")
+        present.add(name)
+    missing = expected.keys() - present
+    if complete and missing:
+        raise ValueError("Missing GitHub release assets: " + ", ".join(sorted(missing)))
+    return missing
+
+
+def remote_refs(tag_ref):
+    return {ref: oid for oid, ref in (line.split() for line in command(
+        "git", "ls-remote", "origin", BRANCH, tag_ref, tag_ref + "^{}"
+    ).splitlines())}
+
+
+def verify_refs(tag_ref, revision):
+    refs = remote_refs(tag_ref)
+    if refs.get(BRANCH) != revision or refs.get(tag_ref + "^{}") != revision:
+        raise ValueError("Remote master and annotated release tag must identify this commit")
+
+
+def find_release(tag):
+    pages = json.loads(command("gh", "api", "--hostname", "github.com", "--paginate", "--slurp",
+                               f"repos/{REPO}/releases"))
+    matches = [release for page in pages for release in page if release["tag_name"] == tag]
+    if len(matches) > 1:
+        raise ValueError("Multiple GitHub releases have this tag")
+    return matches[0] if matches else None
+
+
+def describe_release(release):
+    print(f"{'Draft' if release['draft'] else 'Published'}: {release['html_url']}")
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        print("Usage: ./scripts/github-release.py {" + "|".join(MODES) + "}")
+        print("Uses the current committed sync-lite version and existing verified dist/ files.")
+        return
+    if len(args) != 1 or args[0] not in MODES:
+        raise ValueError("Choose one documented release mode")
+    mode = args[0]
+    preflight()
+    revision, version = artifacts.clean_revision(), artifacts.version()
+    tag = "v" + version
+    tag_ref = "refs/tags/" + tag
+    if mode == "check":
+        print(f"Release target: {REPO} master at {revision}; tag {tag}")
+        release = find_release(tag)
+        if release:
+            describe_release(release)
+        else:
+            print("No existing GitHub release for this tag")
+        return
+
+    directory = artifacts.LITE / "dist"
+    if directory.is_symlink():
+        raise ValueError("Refusing a symlinked dist directory")
+    artifacts.verify(directory, revision, version)
+    if mode == "push-tag":
+        if command("git", "tag", "--list", tag) != tag:
+            command("git", "tag", "-a", tag, "-m", f"sync-lite {version}", revision)
+        if (command("git", "cat-file", "-t", tag_ref) != "tag"
+                or command("git", "rev-parse", tag_ref + "^{}") != revision):
+            raise ValueError("Existing tag is not an annotated tag for this commit")
+        print(command("git", "push", "--atomic", "origin", f"{revision}:{BRANCH}", tag_ref))
+        verify_refs(tag_ref, revision)
+        print(f"Verified pushed master and {tag}: {revision}")
+        return
+
+    verify_refs(tag_ref, revision)
+    paths = asset_paths(directory, version)
+    expected = {name: artifacts.sha(path) for name, path in paths.items()}
+    downloads = "".join(f"{expected[name]}  {name}\n" for name in sorted(expected)
+                        if name not in {"SHA256SUMS.downloads", "release-manifest.json"})
+    if paths["SHA256SUMS.downloads"].read_text() != downloads:
+        raise ValueError("Download checksums do not match the fixed public asset set")
+    release = find_release(tag)
+    if mode == "draft":
+        if release is None:
+            notes = command("git", "show", f"{revision}:sync-lite/RELEASE_NOTES_{version}.md")
+            with tempfile.TemporaryDirectory(prefix="sync-lite-release-notes-") as temporary:
+                path = Path(temporary) / "notes.md"
+                path.write_text(notes + "\n")
+                command("gh", "release", "create", tag, "--repo", REPO, "--verify-tag", "--draft",
+                        "--title", f"sync-lite {version}", "--notes-file", str(path))
+            release = find_release(tag)
+        if not release or not release["draft"]:
+            raise ValueError("An unpublished draft is required for asset upload")
+        missing = check_assets(release["assets"], expected, complete=False)
+        if missing:
+            command("gh", "release", "upload", tag, "--repo", REPO, *(str(paths[name]) for name in sorted(missing)))
+            release = find_release(tag)
+
+    if not release or release["prerelease"]:
+        raise ValueError("Expected a GitHub release for this tag")
+    check_assets(release["assets"], expected, complete=True)
+    if mode == "publish" and release["draft"]:
+        verify_refs(tag_ref, revision)
+        command("gh", "release", "edit", tag, "--repo", REPO, "--draft=false", "--latest")
+        release = api("/releases/latest")
+        if release["draft"] or release["tag_name"] != tag:
+            raise ValueError("Release did not become the latest public release")
+        verify_refs(tag_ref, revision)
+        check_assets(release["assets"], expected, complete=True)
+    print(f"Verified {len(expected)} GitHub asset checksums")
+    describe_release(release)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"GitHub release failed: {error}", file=sys.stderr)
+        sys.exit(1)

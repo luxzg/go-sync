@@ -344,12 +344,31 @@ running a service. `test` uses only synthetic temporary files for helper
 regressions. The helper never tags, uploads, deploys, installs, changes services
 or touches production state. Finish commits before final packaging to embed the
 clean final revision. Local artifacts remain ignored, not pushed as source.
-For authorized publication, tag that exact revision. Upload the versioned
-binary and source archives, manifest, `stage-release.sh` and `SHA256SUMS.downloads`.
-Verify the uploaded asset set and integrity before publishing the draft.
 The regular `check.sh` also runs the packaging helper regressions, including
 the ignored/index-hidden source-input case; no application is built by that
 test mode itself.
+
+### Publish On GitHub
+
+For authorized publication only, use the separate `gh` helper from `sync-lite/`
+after building and verifying the final committed `master` revision. It uses
+the operator's authenticated `gh` and Git setup for `luxzg/go-sync`. Without a
+mode it shows usage; it accepts no remote, file, version, or command overrides.
+
+```bash
+./scripts/github-release.py check
+./scripts/github-release.py push-tag
+./scripts/github-release.py draft
+./scripts/github-release.py verify
+./scripts/github-release.py publish
+```
+
+`check` reads the repository and release state. `push-tag` creates the annotated
+version tag and pushes it with `master` atomically, without force. `draft`
+uploads the fixed public asset set and can resume missing uploads; mismatched
+assets are never overwritten. `verify` compares GitHub's SHA-256 digests with
+local bytes. Only `publish` makes the verified draft the latest public release.
+It rechecks the published tag and assets. None of these modes deploys the server.
 
 ## Optional VS Code Setup
 

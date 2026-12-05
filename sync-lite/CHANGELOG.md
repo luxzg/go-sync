@@ -14,6 +14,8 @@ were not recorded.
   the module's source minimum.
 - Prepare the first downloadable release with verified archives, an architecture
   matrix, a checksum-verifying staging helper, and backup-first update guidance.
+- Add a maintainer helper for preflight, atomic branch/tag push, draft uploads,
+  remote checksum verification, and explicit GitHub publication.
 
 ## 0.4.1 - 2026-11-20 08:49 CET (Europe/Zagreb)
 

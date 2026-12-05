@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -12,6 +13,12 @@ SPEC = importlib.util.spec_from_file_location(
 )
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
+GITHUB_SPEC = importlib.util.spec_from_file_location(
+    "github_release", Path(__file__).resolve().parent.parent / "scripts/github-release.py"
+)
+github = importlib.util.module_from_spec(GITHUB_SPEC)
+with patch.dict(sys.modules, {"release_artifacts": release}):
+    GITHUB_SPEC.loader.exec_module(github)
 
 
 class ReleaseArtifactTests(unittest.TestCase):
@@ -91,6 +98,21 @@ class ReleaseArtifactTests(unittest.TestCase):
         with patch.object(release, "run", return_value=" M sync-lite/README.md\n"):
             with self.assertRaisesRegex(ValueError, "clean checkout"):
                 release.clean_revision()
+
+    def test_github_assets_require_exact_complete_checksums(self):
+        expected = {"first": "1" * 64, "second": "2" * 64}
+        first = {"name": "first", "state": "uploaded", "digest": "sha256:" + expected["first"]}
+        second = {"name": "second", "state": "uploaded", "digest": "sha256:" + expected["second"]}
+        self.assertEqual(github.check_assets([first], expected, complete=False), {"second"})
+        self.assertEqual(github.check_assets([first, second], expected, complete=True), set())
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            github.check_assets([first], expected, complete=True)
+        for item in ({**first, "state": "starter"}, {**first, "digest": second["digest"]},
+                     {**first, "name": "extra"}):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                github.check_assets([item], expected, complete=False)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            github.check_assets([first, first], expected, complete=False)
 
     def test_wrong_revision_and_checksum_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
