@@ -103,7 +103,7 @@ Upstream repository changes are reviewed separately from release tags. See the
 
 ## Version
 - Current version: `0.5` (2026-12-05)
-- Last operator-tested release: `0.3.1` (2026-10-19)
+- Last operator-tested release: `0.5` (2026-12-05, limited tab/history check)
 
 Documentation updates do not change the binary version. Minor versions count upward as
 integers, so `0.9` is followed by `0.10`.
@@ -398,6 +398,12 @@ Use `http://localhost:8295/` instead for local HTTP testing. Brave's setting tak
 the base URL; `/command/` is the request endpoint used for direct smoke tests.
 
 ## Deploy on Debian/Ubuntu (Start to End)
+
+For a standard Linux x86-64 systemd installation, start with the
+[operator helper](#install-or-update-with-one-command) and run its `install`
+mode. It creates a localhost-only service. For remote Brave clients, continue
+with the domain, TLS, and network configuration below. The following steps
+also cover a fully manual install.
 This is the tested first-install flow for a small self-hosted setup. For an
 existing installation, read [Upgrading Safely](#upgrading-safely) before replacing
 anything.
@@ -592,6 +598,10 @@ for custom layouts and troubleshooting.
 
 ### Upgrade To 0.5
 
+For a standard installation, use the [operator helper](#install-or-update-with-one-command):
+`sudo /usr/local/sbin/sync-lite-admin update v0.5`. Use the manual backup-first
+steps below when the helper is not installed or your layout differs.
+
 **Keep your existing sync chain, SQLite database, env file, certificate paths,
 and systemd unit. The clock table is added automatically; no database export/import
 or client reset is needed.** Use the preferred modernc build for existing servers.
@@ -733,6 +743,15 @@ database or installed service. The [maintenance record](MAINTENANCE.md) describe
 the checked scope and remaining limits.
 
 ## Validation Results (Real Device Testing)
+### December 2026: Version 0.5
+
+On **2026-12-05**, the operator confirmed `0.5` running after a backup-first
+update from `0.3.1`. Tabs appeared in history on both mobile and desktop Brave.
+Other sync categories were not checked in this pass. On the existing server,
+the operator helper confirmed `update v0.5` made no changes, and `install`
+refused to overwrite the installed service. A fresh install and an actual
+version-to-version update using the helper remain unverified in the field.
+
 ### October 2026: Version 0.3.1
 
 On **2026-10-19**, the operator confirmed `0.3.1`/modernc over HTTPS between the

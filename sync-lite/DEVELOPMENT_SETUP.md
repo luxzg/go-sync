@@ -87,10 +87,11 @@ HTTP/shutdown and expiry fixes, plus regression/upgrade tests for both SQLite ba
 This followed 0.3's optional mattn/MIPS build path; modernc remains preferred.
 **Where we stopped:** All 15 findings and approved local follow-ups were completed,
 merged/pushed to `master` (`da0c613`), with Linux x86-64 binaries/packages verified.
-The last operator-confirmed server is 0.3.1; no 0.4 browser or MIPS result was reported.
-**Intended next steps:** First, operator backup-first upgrade to the current
-0.5 release and two-device tests with the existing database/chain; then collect
-the reporter's MIPS build/runtime feedback.
+As of December 5, 0.5 is published and running on the operator's server. Tabs
+appear in history on mobile and desktop; other categories were not checked.
+**Intended next steps:** Continue two-device checks with the existing database
+and chain. Try the operator helper's update path at the next release. MIPS
+build/runtime feedback is still pending.
 Historical tokens stay unrepaired by agreement; optional backlog work was not selected.
 See [manual checks](MANUAL_TESTING.md), [release evidence](AUDIT_REMEDIATION.md) and [TODO](TODO.md).
 

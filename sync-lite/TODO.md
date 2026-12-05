@@ -4,9 +4,9 @@ The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
 Updated 2026-12-05 for version `0.5`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
-Follow [AGENTS.md](AGENTS.md) before starting. The last operator-tested release
-for browser sync remains `0.3.1`. The operator confirmed `0.5` running after
-the December 5 backup and update; its browser checks are still open.
+Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed `0.5`
+running after the December 5 backup and update, and tabs appearing in history
+on both Brave clients. Broader browser checks remain open.
 
 Priorities below are planning, not blanket implementation or deployment approval.
 The accepted unrepaired historical-token decision is complete, not an unfinished
@@ -16,9 +16,9 @@ operator validation remain distinct.
 
 ## P1: Validation And Repeatability
 
-- After the operator's backup-first `0.5` update, follow the
+- Extend the initial `0.5` tab/history check with the
   [two-device checklist](MANUAL_TESTING.md). Preserve the existing chain and
-  check ordinary synchronization, edits, deletion, restart and resumed sync.
+  check other categories, edits, deletion, and resumed sync after restart.
 - Extend candidate field validation beyond the confirmed `0.3.1` bookmark/edit/group,
   open-tab, and history transfers, using the [two-device checklist](MANUAL_TESTING.md).
   Check remaining categories and measure automatic timing/retry behavior if
@@ -51,10 +51,10 @@ operator validation remain distinct.
 - Consider CI for repeatable release builds and validation. The 0.5 workflow
   builds locally and uses a separate GitHub publication step. Add config-check
   mode only if useful; avoid metrics or health endpoints by default.
-- Validate the explicit [operator helper](README.md#install-or-update-with-one-command)
-  on a disposable Debian/Ubuntu systemd host before recommending it for unusual
-  layouts. Cover fresh install, backup-first update, failed startup, and manual
-  recovery. Do not overwrite or automatically restore existing backups.
+- Field-test the [operator helper](README.md#install-or-update-with-one-command)
+  at the next release update. The same-version no-op and existing-install refusal
+  are confirmed. Cover fresh install, failed startup and manual recovery on a
+  disposable Debian/Ubuntu systemd host. Never automatically restore backups.
 - Consider release-awareness or self-update separately, if requested. Prefer a
   check/notification or an explicit operator update over a daemon that can
   replace its own binary. No unattended upgrades are planned. Any future

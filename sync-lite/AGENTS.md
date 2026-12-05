@@ -190,9 +190,10 @@ references are read-only guidance.
   user approval. See [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). Keep the
   historical per-finding commits; do not rewrite or squash their evidence.
 
-- Current version is `0.5`, dated 2026-12-05. See the release notes for validation scope.
-  Last operator-tested release remains `0.3.1` (2026-10-19); never imply the
-  version is already deployed. Documentation-only updates do not bump version.
+- Current version is `0.5`, dated 2026-12-05. The operator confirmed it running
+  after a manual update and observed tabs in history on mobile and desktop.
+  Other categories and an actual update via the operator helper remain to be
+  field-tested. Documentation-only updates do not bump version.
 - Use `scripts/github-release.py` only for authorized GitHub publication, after
   a successful local package build and verify. Its fixed modes check the target,
   push the branch and tag, upload a draft, check remote asset digests, and publish.

@@ -5,6 +5,12 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## docs - 2026-12-05 18:21 CET (Europe/Zagreb)
+
+- Link to the install/update helper at the start of both deployment procedures.
+- Record the operator's limited `0.5` tab/history check and observed helper
+  no-op and install refusal. A version-to-version helper update is still pending.
+
 ## docs - 2026-12-05 18:16 CET (Europe/Zagreb)
 
 - Document the standalone install/update helper for existing `v0.5` assets.
