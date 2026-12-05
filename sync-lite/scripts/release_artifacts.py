@@ -157,6 +157,21 @@ def license_text(build_infos, source_lite):
             + "\n\n".join(sections)).encode()
 
 
+def verify_source_archive(path, release):
+    with tarfile.open(regular(path), "r:gz") as source:
+        names = set()
+        for member in source.getmembers():
+            member_path = safe_name(member.name)
+            if not (member.isfile() or member.isdir()):
+                raise ValueError("Unexpected source archive link or special file")
+            if not {".agents", ".codex"}.isdisjoint(member_path.parts):
+                raise ValueError("Private agent files are excluded from source archives")
+            names.add(member.name)
+        prefix = f"go-sync-lite-{release}-source/"
+        if not {prefix + "LICENSE", prefix + "sync-lite/main.go", prefix + "command/command.go"} <= names:
+            raise ValueError("Source archive is missing the fork or reused parent sources")
+
+
 def verify(directory, revision, release):
     manifest = json.loads(regular(directory / "release-manifest.json").read_text())
     if manifest["revision"] != revision or manifest["version"] != release:
@@ -200,18 +215,7 @@ def verify(directory, revision, release):
             with archive.extractfile(prefix + "sync-lite") as stream:
                 if stream_sha(stream) != sha(directory / details["file"]):
                     raise ValueError("Packaged binary differs from verified raw binary")
-    with tarfile.open(regular(directory / manifest["source_archive"]), "r:gz") as source:
-        names = set()
-        for member in source.getmembers():
-            safe_name(member.name)
-            if not (member.isfile() or member.isdir()):
-                raise ValueError("Unexpected source archive link or special file")
-            if {".agents", ".codex"} & PurePosixPath(member.name).parts:
-                raise ValueError("Private agent files are excluded from source archives")
-            names.add(member.name)
-        prefix = f"go-sync-lite-{release}-source/"
-        if not {prefix + "LICENSE", prefix + "sync-lite/main.go", prefix + "command/command.go"} <= names:
-            raise ValueError("Source archive is missing the fork or reused parent sources")
+    verify_source_archive(directory / manifest["source_archive"], release)
     print(f"PASS: release artifacts, checksums and source identity ({release}, {revision[:12]})")
 
 

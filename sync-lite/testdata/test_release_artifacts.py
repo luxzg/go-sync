@@ -73,6 +73,20 @@ class ReleaseArtifactTests(unittest.TestCase):
     def test_json_stream(self):
         self.assertEqual(list(release.json_stream(' {"Path":"first"}\n{"Path":"second"}\n')), [{"Path": "first"}, {"Path": "second"}])
 
+    def test_source_archive_rejects_private_directories(self):
+        prefix = "go-sync-lite-0.5-source/"
+        entries = [(prefix + name, b"synthetic", 0o644)
+                   for name in ("LICENSE", "sync-lite/main.go", "command/command.go")]
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "source.tar.gz"
+            release.write_archive(archive, entries)
+            release.verify_source_archive(archive, "0.5")
+            for name in (".agents/fixture", "sync-lite/.codex/fixture"):
+                with self.subTest(name=name):
+                    release.write_archive(archive, entries + [(prefix + name, b"synthetic", 0o644)])
+                    with self.assertRaisesRegex(ValueError, "Private agent files"):
+                        release.verify_source_archive(archive, "0.5")
+
     def test_dirty_checkout_rejected(self):
         with patch.object(release, "run", return_value=" M sync-lite/README.md\n"):
             with self.assertRaisesRegex(ValueError, "clean checkout"):
