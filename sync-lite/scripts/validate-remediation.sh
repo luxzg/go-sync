@@ -22,8 +22,8 @@ if [[ ! -x "$GO" ]]; then
   exit 1
 fi
 run_upgrades() {
-  # Include the published 0.5 and first chain-review schema.
-  for baseline in 1c0d957 287bdec 07d147a da0c613 bdb9cf5 9a4257bcf8d7ede85e061fcebb5e2ec9e8d5de88 ec26b20583cc6aae3c05e8786dc2405871cc9db4; do
+  # Include the published 0.5 and both prior chain-review schemas.
+  for baseline in 1c0d957 287bdec 07d147a da0c613 bdb9cf5 9a4257bcf8d7ede85e061fcebb5e2ec9e8d5de88 ec26b20583cc6aae3c05e8786dc2405871cc9db4 418212aef63e632f1ae355f264bf13f2cbb16fe7; do
     SYNC_LITE_UPGRADE_BASELINE="$baseline" ./scripts/test-upgrade.sh
   done
 }

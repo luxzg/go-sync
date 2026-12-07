@@ -403,8 +403,10 @@ Sanitized `.env.example` templates remain tracked.
 - Require the [data-safety checks](README.md#upgrading-safely) before binary or
   SQLite updates. Use synthetic prior-version fixtures, establish migration and
   rollback compatibility, and back up consistent real state before deployment.
-- Stable 0.5 has limited operator browser validation. The 0.6 alpha series
-  awaits [LAN testing](RELEASE_NOTES_0.6-alpha.2.md). Docs-only changes keep the version.
+- Stable 0.5 has limited operator browser validation. The operator approved
+  the existing chain and saw history sync on alpha.2. The
+  [alpha.3 UI](RELEASE_NOTES_0.6-alpha.3.md) awaits a LAN check. Docs-only
+  changes keep the version.
   Prepend dated changelog entries with time and timezone. Review intended changes
   with `git diff --check` and `git status --short`. Standing user authorization
   covers committing and pushing completed authorized passes unless explicitly

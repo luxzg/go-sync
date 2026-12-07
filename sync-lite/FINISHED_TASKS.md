@@ -5,6 +5,12 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- On 2026-12-07 the operator updated from stable 0.5 to alpha.2 using the
+  backup-first helper, observed desktop and Android history syncing before
+  review, approved the existing chain in the LAN UI, and confirmed history
+  sync resumed. This does not claim separate field verification of every
+  sync category or unrelated-chain/expiry behavior.
+
 - On 2026-12-07 the operator confirmed the same **Identity → Username** on
   desktop and Android Brave. This verifies where to find the value, not that
   alpha.1 or alpha.2 was deployed. The next field test starts at alpha.2.

@@ -101,7 +101,7 @@ func TestChainReviewProtocolLifecycle(t *testing.T) {
 // Exercise the HTML decision flow with a disposable login and synthetic LAN peer.
 func reviewTestOperator(t *testing.T) func(*SQLiteStore, string, string) {
 	t.Helper()
-	const password = "only-a-synthetic-test-password"
+	const password = reviewTestPassword
 	var encoded strings.Builder
 	if err := generateAdminHash(strings.NewReader(password), &encoded); err != nil {
 		t.Fatal(err)
@@ -114,13 +114,14 @@ func reviewTestOperator(t *testing.T) func(*SQLiteStore, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cookie := reviewTestLogin(t, admin, admin.handler(nil))
 	return func(store *SQLiteStore, id, action string) {
 		t.Helper()
 		base := "https://admin.example.invalid:8296"
 		request := func(method string, form url.Values) *httptest.ResponseRecorder {
 			r := httptest.NewRequest(method, base+"/", strings.NewReader(form.Encode()))
 			r.RemoteAddr = "192.168.10.2:40001"
-			r.SetBasicAuth("admin", password)
+			r.AddCookie(cookie)
 			if method == http.MethodPost {
 				r.Header.Set("Origin", base)
 				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

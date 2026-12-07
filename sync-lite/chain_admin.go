@@ -7,11 +7,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"mime"
 	"net"
@@ -27,10 +25,13 @@ import (
 )
 
 const (
-	adminHashRounds  = 600000
-	adminPasswordMax = 1024
-	adminPeerLimit   = 8
-	adminTotalLimit  = 48
+	adminHashRounds   = 600000
+	adminPasswordMax  = 1024
+	adminPeerLimit    = 8
+	adminTotalLimit   = 48
+	adminSessionTTL   = 8 * time.Hour
+	adminSessionLimit = 32
+	adminCookieName   = "__Host-sync-lite-admin"
 )
 
 type chainAdmin struct {
@@ -39,6 +40,8 @@ type chainAdmin struct {
 	csrfKey         [32]byte
 	hashSlots       chan struct{}
 	attempts        adminAttempts
+	sessionMu       sync.Mutex
+	sessions        map[string]time.Time
 }
 
 func loadChainAdmin(syncAddr string, tlsReady bool) (*chainAdmin, error) {
@@ -190,6 +193,33 @@ type chainAdminStore interface {
 
 func (a *chainAdmin) handler(store *SQLiteStore) http.Handler { return a.reviewHandler(store) }
 
+type chainReviewView struct {
+	Pending, Approved, Revoked, Undated []chainRecord
+	Window                              string
+	Token                               func(string) string
+}
+
+func reviewView(rows []chainRecord, window string, now time.Time) chainReviewView {
+	days := map[string]int{"week": 7, "month": 30, "year": 365}[window]
+	view := chainReviewView{Window: window}
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour).Unix()
+	for _, row := range rows {
+		switch row.Status {
+		case "pending":
+			view.Pending = append(view.Pending, row)
+		case "approved":
+			view.Approved = append(view.Approved, row)
+		case "revoked":
+			if row.RevokedAt == 0 {
+				view.Undated = append(view.Undated, row)
+			} else if row.RevokedAt >= cutoff {
+				view.Revoked = append(view.Revoked, row)
+			}
+		}
+	}
+	return view
+}
+
 func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -208,8 +238,17 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-		if r.URL.Path != "/" || r.URL.RawQuery != "" {
+		if r.URL.Path != "/" && r.URL.Path != "/login" && r.URL.Path != "/logout" {
 			http.NotFound(w, r)
+			return
+		}
+		if r.URL.RawQuery != "" && (r.URL.Path != "/" || r.Method != http.MethodGet) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path != "/" && r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -217,12 +256,36 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if !a.authenticate(w, r, peer.Addr()) {
+		session := a.session(r)
+		if r.URL.Path == "/login" {
+			a.login(w, r, peer.Addr(), session)
+			return
+		}
+		if session == "" {
+			if r.Method == http.MethodGet {
+				showAdminLogin(w, http.StatusOK, "")
+			} else {
+				http.Error(w, "Sign in again", http.StatusUnauthorized)
+			}
 			return
 		}
 		if r.Method == http.MethodPost {
-			a.changeApproval(w, r, store)
+			if r.URL.Path == "/logout" {
+				a.logout(w, r, session)
+			} else {
+				a.changeApproval(w, r, store, session)
+			}
 			return
+		}
+		window := "week"
+		if r.URL.RawQuery != "" {
+			values := r.URL.Query()
+			if len(values) != 1 || len(values["window"]) != 1 ||
+				(values.Get("window") != "week" && values.Get("window") != "month" && values.Get("window") != "year") {
+				http.Error(w, "Invalid review window", http.StatusBadRequest)
+				return
+			}
+			window = values.Get("window")
 		}
 		rows, err := store.listChains(r.Context())
 		if err != nil {
@@ -230,56 +293,129 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = chainReviewPage.Execute(w, struct {
-			Rows  []chainRecord
-			Token func(string) string
-		}{rows, a.formToken})
+		view := reviewView(rows, window, time.Now())
+		view.Token = func(purpose string) string { return a.formToken(session, purpose) }
+		_ = chainReviewPage.Execute(w, view)
 	})
 }
 
-func (a *chainAdmin) authenticate(w http.ResponseWriter, r *http.Request, peer netip.Addr) bool {
-	if r.Header.Get("Authorization") != "" {
-		window, allowed := a.attempts.reserve(peer, time.Now())
-		if !allowed {
-			w.Header().Set("Retry-After", "60")
-			http.Error(w, "Too many login attempts", http.StatusTooManyRequests)
-			return false
-		}
-		user, password, ok := r.BasicAuth()
-		if ok && user == "admin" && validAdminPassword(password) {
-			select {
-			case a.hashSlots <- struct{}{}:
-				defer func() { <-a.hashSlots }()
-			default:
-				w.Header().Set("Retry-After", "1")
-				http.Error(w, "Login verifier busy", http.StatusTooManyRequests)
-				return false
-			}
-			key, err := pbkdf2.Key(sha256.New, password, a.salt, adminHashRounds, sha256.Size)
-			if err == nil && subtle.ConstantTimeCompare(key, a.digest) == 1 {
-				a.attempts.success(peer, window)
-				return true
-			}
-		}
-	}
-	w.Header().Set("WWW-Authenticate", `Basic realm="Chain review", charset="UTF-8"`)
-	http.Error(w, "Unauthorized", http.StatusUnauthorized)
-	return false
+func showAdminLogin(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = chainLoginPage.Execute(w, struct{ Error string }{message})
 }
 
-func (a *chainAdmin) formToken(id string) string {
+func (a *chainAdmin) session(r *http.Request) string {
+	cookie, err := r.Cookie(adminCookieName)
+	if err != nil || len(cookie.Value) != 64 {
+		return ""
+	}
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	if !a.sessions[cookie.Value].After(time.Now()) {
+		return ""
+	}
+	return cookie.Value
+}
+
+func (a *chainAdmin) newSession(previous string) string {
+	now := time.Now()
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	if a.sessions == nil {
+		a.sessions = make(map[string]time.Time)
+	}
+	for token, expires := range a.sessions {
+		if !expires.After(now) || token == previous {
+			delete(a.sessions, token)
+		}
+	}
+	if len(a.sessions) >= adminSessionLimit {
+		return ""
+	}
+	// A random 32-byte value encoded as hex keeps cookie and CSRF framing fixed.
+	var secret [32]byte
+	rand.Read(secret[:])
+	token := hex.EncodeToString(secret[:])
+	a.sessions[token] = now.Add(adminSessionTTL)
+	return token
+}
+
+func adminCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: adminCookieName, Value: value, Path: "/", Secure: true, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: maxAge}
+}
+
+func (a *chainAdmin) login(w http.ResponseWriter, r *http.Request, peer netip.Addr, previous string) {
+	window, allowed := a.attempts.reserve(peer, time.Now())
+	if !allowed {
+		w.Header().Set("Retry-After", "60")
+		showAdminLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
+		return
+	}
+	if !readAdminForm(w, r, 4096) {
+		return
+	}
+	f := r.PostForm
+	password := f.Get("password")
+	if len(f) != 2 || len(f["username"]) != 1 || len(f["password"]) != 1 ||
+		f.Get("username") != "admin" || !validAdminPassword(password) {
+		showAdminLogin(w, http.StatusUnauthorized, "Incorrect username or password.")
+		return
+	}
+	select {
+	case a.hashSlots <- struct{}{}:
+		defer func() { <-a.hashSlots }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		showAdminLogin(w, http.StatusTooManyRequests, "Sign-in is busy. Try again shortly.")
+		return
+	}
+	key, err := pbkdf2.Key(sha256.New, password, a.salt, adminHashRounds, sha256.Size)
+	if err != nil || subtle.ConstantTimeCompare(key, a.digest) != 1 {
+		showAdminLogin(w, http.StatusUnauthorized, "Incorrect username or password.")
+		return
+	}
+	a.attempts.success(peer, window)
+	session := a.newSession(previous)
+	if session == "" {
+		showAdminLogin(w, http.StatusServiceUnavailable, "Too many active admin sessions. Sign out in another browser or try again later.")
+		return
+	}
+	http.SetCookie(w, adminCookie(session, int(adminSessionTTL/time.Second)))
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (a *chainAdmin) logout(w http.ResponseWriter, r *http.Request, session string) {
+	if !readAdminForm(w, r, 2048) {
+		return
+	}
+	f := r.PostForm
+	if len(f) != 1 || len(f["csrf"]) != 1 ||
+		subtle.ConstantTimeCompare([]byte(f.Get("csrf")), []byte(a.formToken(session, "logout"))) != 1 {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	a.sessionMu.Lock()
+	delete(a.sessions, session)
+	a.sessionMu.Unlock()
+	http.SetCookie(w, adminCookie("", -1))
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (a *chainAdmin) formToken(session, purpose string) string {
 	mac := hmac.New(sha256.New, a.csrfKey[:])
-	mac.Write([]byte(id))
+	mac.Write([]byte(session + ":" + purpose))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (a *chainAdmin) changeApproval(w http.ResponseWriter, r *http.Request, store chainAdminStore) {
+func readAdminForm(w http.ResponseWriter, r *http.Request, maxBytes int64) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/x-www-form-urlencoded" {
 		http.Error(w, "Expected URL-encoded form", http.StatusUnsupportedMediaType)
-		return
+		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 2048)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	if err := r.ParseForm(); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -287,6 +423,13 @@ func (a *chainAdmin) changeApproval(w http.ResponseWriter, r *http.Request, stor
 		} else {
 			http.Error(w, "Invalid form", http.StatusBadRequest)
 		}
+		return false
+	}
+	return true
+}
+
+func (a *chainAdmin) changeApproval(w http.ResponseWriter, r *http.Request, store chainAdminStore, session string) {
+	if !readAdminForm(w, r, 2048) {
 		return
 	}
 	f := r.PostForm
@@ -296,7 +439,7 @@ func (a *chainAdmin) changeApproval(w http.ResponseWriter, r *http.Request, stor
 		http.Error(w, "Invalid decision", http.StatusBadRequest)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(f.Get("csrf")), []byte(a.formToken(id))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(f.Get("csrf")), []byte(a.formToken(session, id))) != 1 {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -306,26 +449,3 @@ func (a *chainAdmin) changeApproval(w http.ResponseWriter, r *http.Request, stor
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
-
-const chainReviewCSS = `:root{color:#172924;background:#f4f3ec;font:1rem/1.5 Georgia,serif}body{margin:0}main{max-width:48rem;margin:auto;padding:1.25rem}h1{border-top:5px solid #176450;padding-top:1rem}section{margin:1rem 0;padding:1rem;background:#fff;border-left:4px solid #52645d}h2{margin:0;text-transform:capitalize}code{display:block;overflow-wrap:anywhere;font-size:1rem}button{padding:.55rem .9rem;margin:.25rem .25rem .25rem 0;color:#fff;background:#176450;border:0;border-radius:.2rem;font:inherit;cursor:pointer}button[value=revoke]{background:#852f2a}button:focus-visible{outline:3px solid #142b54;outline-offset:2px}`
-
-var chainReviewCSP = func() string {
-	hash := sha256.Sum256([]byte(chainReviewCSS))
-	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-}()
-
-var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMap{
-	"seen": func(s int64) string { return time.Unix(s, 0).UTC().Format(time.RFC3339) },
-}).Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chain review | sync-lite</title><style>` + chainReviewCSS + `</style></head>
-<body><main><h1>Chain review</h1><p>Match the shortened Brave Sync Username with the requester before approving their chain.</p>
-<details><summary><span aria-hidden="true">&#9432;</span> Where do I find my Brave Sync Username?</summary>
-<p>On desktop or Android, enter <strong>brave://sync-internals/</strong> in Brave's address bar.
-On the About tab, find <strong>Identity &rarr; Username</strong> (not Client ID).
-Ignore spaces and the <strong>@brave.com</strong> suffix. Privately share only the first 8 and last 8 hexadecimal characters with the admin.
-All devices on the same chain share this username. Never share sync words, QR codes, tokens or screenshots.</p></details>
-{{range .Rows}}<section><h2>{{.Status}}</h2><p>Brave Sync Username: {{if .UsernameHint}}<code>{{.UsernameHint}}</code>{{if .Ambiguous}}Multiple chains match; do not identify a requester by this label.{{end}}{{else}}Waiting for this chain to reconnect.{{end}}</p><p>First seen: {{seen .FirstSeen}}</p>
-<form action="/" method="post"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="csrf" value="{{call $.Token .ID}}">
-{{if and .UsernameHint (not .Ambiguous) (or (eq .Status "pending") (eq .Status "revoked"))}}<button name="action" value="approve">{{if eq .Status "revoked"}}Restore access{{else}}Approve chain{{end}}</button>{{end}}
-{{if or (eq .Status "pending") (eq .Status "approved")}}<button name="action" value="revoke">{{if eq .Status "pending"}}Reject chain{{else}}Revoke access{{end}}</button>{{end}}</form></section>
-{{else}}<p>No chains to review.</p>{{end}}</main></body></html>`))

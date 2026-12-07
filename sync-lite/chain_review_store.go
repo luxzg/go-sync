@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	chainPendingLimit = 128
-	chainPendingTTL   = 24 * 60 * 60 // seconds
+	chainPendingLimit     = 128
+	chainPendingTTL       = 48 * 60 * 60 // seconds
+	chainLastSeenInterval = 5 * 60       // seconds
 	// Bound the complete operator list without silently hiding older decisions.
 	// At capacity, decline new identities; never evict a revocation.
 	chainRecordLimit = 1024
@@ -22,6 +23,8 @@ type chainRecord struct {
 	ID           string
 	Status       string
 	FirstSeen    int64
+	LastSeen     int64 // Unix seconds; zero if unknown.
+	RevokedAt    int64 // Unix seconds; zero if unknown or not revoked.
 	UsernameHint string
 	Ambiguous    bool
 }
@@ -40,14 +43,19 @@ func (s *SQLiteStore) initChainReview(ctx context.Context) error {
 	) WITHOUT ROWID, STRICT`); err != nil {
 		return err
 	}
-	var hasHint int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('chain_review') WHERE name='username_hint'`).Scan(&hasHint); err != nil {
-		return err
-	}
-	if hasHint == 0 {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE chain_review ADD COLUMN username_hint TEXT
-			CHECK (length(username_hint) = 16 AND username_hint NOT GLOB '*[^0-9A-F]*')`); err != nil {
+	for _, column := range []struct{ name, definition string }{
+		{"username_hint", `username_hint TEXT CHECK (length(username_hint) = 16 AND username_hint NOT GLOB '*[^0-9A-F]*')`},
+		{"last_seen", `last_seen INTEGER`},
+		{"revoked_at", `revoked_at INTEGER`},
+	} {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('chain_review') WHERE name = ?)`, column.name).Scan(&exists); err != nil {
 			return err
+		}
+		if !exists {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE chain_review ADD COLUMN `+column.definition); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_chain_review_pending
@@ -71,9 +79,11 @@ func (s *SQLiteStore) admitChain(ctx context.Context, clientID string) (bool, er
 	id := hex.EncodeToString(digest[:])
 	hint := strings.ToUpper(clientID[:8] + clientID[len(clientID)-8:])
 	var status string
-	var known bool
-	err = s.db.QueryRowContext(ctx, `SELECT status, username_hint IS NOT NULL FROM chain_review WHERE id = ?
-		AND (status <> 'pending' OR first_seen > unixepoch() - ?)`, id, chainPendingTTL).Scan(&status, &known)
+	var known, observationDue bool
+	err = s.db.QueryRowContext(ctx, `SELECT status, username_hint IS NOT NULL,
+		coalesce(last_seen, 0) <= unixepoch() - ? FROM chain_review WHERE id = ?
+		AND (status <> 'pending' OR first_seen > unixepoch() - ?)`, chainLastSeenInterval, id, chainPendingTTL).
+		Scan(&status, &known, &observationDue)
 	switch {
 	case err == nil:
 		if !known {
@@ -83,6 +93,12 @@ func (s *SQLiteStore) admitChain(ctx context.Context, clientID string) (bool, er
 			if err != nil {
 				return false, err
 			}
+		}
+		if status == "approved" && observationDue {
+			// Recheck under SQLite's writer lock in case of another observation or revocation.
+			// Telemetry failure must not change an already known approval.
+			_, _ = s.db.ExecContext(ctx, `UPDATE chain_review SET last_seen = unixepoch()
+				WHERE id = ? AND status = 'approved' AND coalesce(last_seen, 0) <= unixepoch() - ?`, id, chainLastSeenInterval)
 		}
 		return status == "approved", nil
 	case !errors.Is(err, sql.ErrNoRows):
@@ -113,7 +129,8 @@ func (s *SQLiteStore) admitChain(ctx context.Context, clientID string) (bool, er
 
 func (s *SQLiteStore) listChains(ctx context.Context) ([]chainRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, status, first_seen, coalesce(username_hint, ''),
-		count(*) OVER (PARTITION BY username_hint) > 1 FROM chain_review
+		count(*) OVER (PARTITION BY username_hint) > 1, coalesce(last_seen, 0), coalesce(revoked_at, 0)
+		FROM chain_review
 		WHERE status <> 'pending' OR first_seen > unixepoch() - ?
 		ORDER BY first_seen, id LIMIT ?`, chainPendingTTL, chainRecordLimit+1)
 	if err != nil {
@@ -127,7 +144,7 @@ func (s *SQLiteStore) listChains(ctx context.Context) ([]chainRecord, error) {
 		}
 		var rec chainRecord
 		var hint string
-		if err := rows.Scan(&rec.ID, &rec.Status, &rec.FirstSeen, &hint, &rec.Ambiguous); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.Status, &rec.FirstSeen, &hint, &rec.Ambiguous, &rec.LastSeen, &rec.RevokedAt); err != nil {
 			return nil, err
 		}
 		if len(hint) == 16 {
@@ -153,12 +170,14 @@ func (s *SQLiteStore) setChainApproval(ctx context.Context, id string, approve b
 	if approve {
 		status = "approved"
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE chain_review AS target SET status = ? WHERE id = ?
+	result, err := s.db.ExecContext(ctx, `UPDATE chain_review AS target SET status = ?,
+		revoked_at = CASE WHEN ? THEN NULL WHEN status = 'revoked' THEN revoked_at ELSE unixepoch() END
+		WHERE id = ?
 		AND (status <> 'pending' OR first_seen > unixepoch() - ?)
 		AND (NOT ? OR (username_hint IS NOT NULL AND NOT EXISTS (
 			SELECT 1 FROM chain_review AS other WHERE other.username_hint = target.username_hint
 			AND other.id <> target.id AND (other.status <> 'pending' OR other.first_seen > unixepoch() - ?)
-		)))`, status, hex.EncodeToString(digest), chainPendingTTL, approve, chainPendingTTL)
+		)))`, status, approve, hex.EncodeToString(digest), chainPendingTTL, approve, chainPendingTTL)
 	if err != nil {
 		return err
 	}

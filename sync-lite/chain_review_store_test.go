@@ -89,7 +89,7 @@ func TestChainReviewStoreLifecycle(t *testing.T) {
 	reviewTestAdmit(t, s, strings.ToUpper(reviewTestKey), false)
 	records := reviewTestList(t, s)
 	if len(records) != 1 || records[0].ID != reviewTestID || records[0].UsernameHint != "00010203...1C1D1E1F" || records[0].Status != "pending" ||
-		records[0].FirstSeen < start || records[0].FirstSeen > time.Now().Unix() {
+		records[0].FirstSeen < start || records[0].FirstSeen > time.Now().Unix() || records[0].LastSeen != 0 || records[0].RevokedAt != 0 {
 		t.Fatalf("unexpected first enrollment: %+v", records)
 	}
 
@@ -101,13 +101,16 @@ func TestChainReviewStoreLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		want := reviewTestList(t, s)
+		if want[0].Status != status || want[0].LastSeen != 0 {
+			t.Fatalf("unexpected decision metadata: %+v", want)
+		}
 		reviewTestExec(t, s, `PRAGMA query_only=ON`)
 		reviewTestAdmit(t, s, reviewTestKey, status == "approved")
 		if ok, err := s.admitChain(ctx, strings.Repeat("12", 32)); ok || err == nil {
 			t.Fatalf("write failure did not fail closed: (%v, %v)", ok, err)
 		}
-		records[0].Status = status
-		if got := reviewTestList(t, s); !reflect.DeepEqual(got, records) {
+		if got := reviewTestList(t, s); !reflect.DeepEqual(got, want) {
 			t.Fatalf("retry changed review metadata: %+v", got)
 		}
 		reviewTestExec(t, s, `PRAGMA query_only=OFF`)
@@ -191,7 +194,7 @@ func TestChainReviewStoreExpiryAndCapRace(t *testing.T) {
 		reviewTestAdmit(t, a, fmt.Sprintf("%064x", 256+i), false)
 	}
 	for i := 0; i < 3; i++ {
-		reviewTestExec(t, a, `UPDATE chain_review SET first_seen = unixepoch() - 86400 WHERE id = ?`, full[i].ID)
+		reviewTestExec(t, a, `UPDATE chain_review SET first_seen = unixepoch() - ? WHERE id = ?`, 48*60*60, full[i].ID)
 	}
 	if got := reviewTestList(t, b); len(got) != 129 {
 		t.Fatalf("after expiry: %d visible, want 129", len(got))
@@ -241,12 +244,12 @@ func TestChainReviewUsernameBackfillAndAmbiguity(t *testing.T) {
 	reviewTestExec(t, s, `INSERT INTO chain_review VALUES(?, 'approved', 12345)`, reviewTestID)
 	reviewTestInit(t, s)
 	ctx := t.Context()
-	if row := reviewTestList(t, s)[0]; row.UsernameHint != "" || row.Status != "approved" || row.FirstSeen != 12345 {
+	if row := reviewTestList(t, s)[0]; row.UsernameHint != "" || row.Status != "approved" || row.FirstSeen != 12345 || row.LastSeen != 0 || row.RevokedAt != 0 {
 		t.Fatal("migration changed existing decision or invented a username", row)
 	}
 	reviewTestAdmit(t, s, reviewTestKey, true)
 	row := reviewTestList(t, s)[0]
-	if row.UsernameHint != "00010203...1C1D1E1F" || row.FirstSeen != 12345 {
+	if row.UsernameHint != "00010203...1C1D1E1F" || row.FirstSeen != 12345 || row.LastSeen == 0 {
 		t.Fatal("unexpected authenticated backfill", row)
 	}
 	other := reviewTestKey[:8] + strings.Repeat("ee", 24) + reviewTestKey[56:]
@@ -261,4 +264,137 @@ func TestChainReviewUsernameBackfillAndAmbiguity(t *testing.T) {
 	}
 	reviewTestAdmit(t, s, reviewTestKey, true)
 	reviewTestAdmit(t, s, other, false)
+}
+
+func reviewTestCreateAlpha2Schema(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	reviewTestExec(t, s, `CREATE TABLE chain_review (
+		id TEXT PRIMARY KEY NOT NULL CHECK(length(id) = 64 AND id NOT GLOB '*[^0-9a-f]*'),
+		status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'revoked')),
+		first_seen INTEGER NOT NULL,
+		username_hint TEXT CHECK (length(username_hint) = 16 AND username_hint NOT GLOB '*[^0-9A-F]*')
+	) WITHOUT ROWID, STRICT`)
+}
+
+func TestChainReviewStoreAlpha2Migration(t *testing.T) {
+	s := sqliteTestOpen(t, ":memory:")
+	reviewTestCreateAlpha2Schema(t, s)
+	reviewTestExec(t, s, `CREATE INDEX idx_chain_review_pending ON chain_review(first_seen) WHERE status = 'pending'`)
+	approved, revoked := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	pendingSince := time.Now().Add(-36 * time.Hour).Unix()
+	reviewTestExec(t, s, `INSERT INTO chain_review(id, status, first_seen, username_hint) VALUES
+		(?, 'approved', 1, NULL), (?, 'revoked', 2, 'AAAABBBBCCCCDDDD'), (?, 'pending', ?, '000102031C1D1E1F')`,
+		approved, revoked, reviewTestID, pendingSince)
+	reviewTestInit(t, s)
+	reviewTestInit(t, s) // Repeated startup must be idempotent.
+	want := []chainRecord{
+		{ID: approved, Status: "approved", FirstSeen: 1},
+		{ID: revoked, Status: "revoked", FirstSeen: 2, UsernameHint: "AAAABBBB...CCCCDDDD"},
+		{ID: reviewTestID, Status: "pending", FirstSeen: pendingSince, UsernameHint: "00010203...1C1D1E1F"},
+	}
+	if got := reviewTestList(t, s); !reflect.DeepEqual(got, want) {
+		t.Fatalf("migration changed alpha.2 records: %+v", got)
+	}
+	if err := s.setChainApproval(t.Context(), revoked, false); err != nil {
+		t.Fatal(err)
+	}
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	var n int
+	if err := s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM chain_review WHERE last_seen IS NULL AND revoked_at IS NULL`).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("expected three rows with unknown timestamps after migration and retries: %d, %v", n, err)
+	}
+	if got := reviewTestList(t, s); !reflect.DeepEqual(got, want) {
+		t.Fatalf("retry changed a 36-hour pending row or an old revocation: %+v", got)
+	}
+	reviewTestExec(t, s, `UPDATE chain_review SET first_seen = unixepoch() - ? WHERE id = ?`, 48*60*60, reviewTestID)
+	if got := reviewTestList(t, s); !reflect.DeepEqual(got, want[:2]) {
+		t.Fatalf("expected only the durable decisions at pending expiry: %+v", got)
+	}
+	start := time.Now().Unix()
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	got := reviewTestList(t, s)
+	if len(got) != 3 || got[2].FirstSeen < start || got[2].FirstSeen > time.Now().Unix() {
+		t.Fatalf("expired chain did not re-enroll with a new first_seen: %+v", got)
+	}
+	want[2].FirstSeen = got[2].FirstSeen
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("re-enrollment changed other metadata: %+v", got)
+	}
+}
+
+func TestChainReviewStoreMigrationRollback(t *testing.T) {
+	s := sqliteTestOpen(t, ":memory:")
+	reviewTestCreateAlpha2Schema(t, s)
+	// An unrelated table with the index name forces startup to fail after the ALTERs.
+	reviewTestExec(t, s, `CREATE TABLE idx_chain_review_pending (id INTEGER)`)
+	if err := s.initChainReview(t.Context()); err == nil {
+		t.Fatal("expected schema initialization to fail")
+	}
+	var columns int
+	if err := s.db.QueryRowContext(t.Context(), `SELECT count(*) FROM pragma_table_info('chain_review')`).Scan(&columns); err != nil || columns != 4 {
+		t.Fatalf("failed migration left partial schema: %d columns, %v", columns, err)
+	}
+}
+
+func TestChainReviewStoreObservationAndRevocation(t *testing.T) {
+	s := sqliteTestOpen(t, ":memory:")
+	reviewTestInit(t, s)
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	decide := func(approve bool) {
+		t.Helper()
+		if err := s.setChainApproval(t.Context(), reviewTestID, approve); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := func() chainRecord { return reviewTestList(t, s)[0] }
+	decide(true)
+	if got := row(); got.LastSeen != 0 {
+		t.Fatalf("approval itself counted as traffic: %+v", got)
+	}
+	reviewTestExec(t, s, `CREATE TRIGGER reject_observation BEFORE UPDATE OF last_seen ON chain_review
+		BEGIN SELECT RAISE(ABORT, 'synthetic telemetry failure'); END`)
+	reviewTestAdmit(t, s, reviewTestKey, true)
+	if got := row(); got.LastSeen != 0 {
+		t.Fatalf("failed observation changed metadata: %+v", got)
+	}
+	reviewTestExec(t, s, `DROP TRIGGER reject_observation`)
+	start := time.Now().Unix()
+	reviewTestAdmit(t, s, reviewTestKey, true)
+	if got := row(); got.LastSeen < start || got.LastSeen > time.Now().Unix() {
+		t.Fatalf("missing timestamp from first successful observation: %+v", got)
+	}
+	reviewTestExec(t, s, `UPDATE chain_review SET last_seen = unixepoch() - 240`)
+	before := row()
+	reviewTestAdmit(t, s, reviewTestKey, true)
+	if got := row(); got != before {
+		t.Fatalf("traffic within five minutes changed metadata: %+v", got)
+	}
+	reviewTestExec(t, s, `UPDATE chain_review SET last_seen = unixepoch() - 300`)
+	start = time.Now().Unix()
+	reviewTestAdmit(t, s, reviewTestKey, true)
+	seen := row().LastSeen
+	if seen < start || seen > time.Now().Unix() {
+		t.Fatalf("missing timestamp at the five-minute boundary: %d", seen)
+	}
+	start = time.Now().Unix()
+	decide(false)
+	if got := row(); got.Status != "revoked" || got.RevokedAt < start || got.RevokedAt > time.Now().Unix() || got.LastSeen != seen {
+		t.Fatalf("revocation did not record its time or preserve last_seen: %+v", got)
+	}
+	reviewTestExec(t, s, `UPDATE chain_review SET revoked_at = 1, last_seen = 2`)
+	before = row()
+	decide(false)
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	if got := row(); got != before {
+		t.Fatalf("repeat revoke or revoked traffic changed metadata: %+v", got)
+	}
+	decide(true)
+	if got := row(); got.Status != "approved" || got.RevokedAt != 0 || got.LastSeen != before.LastSeen {
+		t.Fatalf("re-approval did not clear revoked_at or preserve last_seen: %+v", got)
+	}
+	start = time.Now().Unix()
+	decide(false)
+	if got := row(); got.Status != "revoked" || got.RevokedAt < start || got.RevokedAt > time.Now().Unix() || got.LastSeen != before.LastSeen {
+		t.Fatalf("second revocation did not record a fresh timestamp: %+v", got)
+	}
 }

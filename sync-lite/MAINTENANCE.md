@@ -1,5 +1,15 @@
 # Maintenance Record
 
+## 2026-12-07: 0.6-alpha.3 admin refresh
+
+Go 1.27.4 and dependencies are unchanged. Both SQLite race suites, the
+clean/WAL upgrade matrix including the tagged alpha.2, and the synthetic
+protocol/approval checks passed. The loopback HTTPS browser check exercised
+sign-in, help, revoked filtering, and logout at desktop and mobile widths.
+Govulncheck reported no reachable vulnerabilities with either driver. The
+operator confirmed alpha.2 history sync after approving the existing chain;
+the [alpha.3 UI](RELEASE_NOTES_0.6-alpha.3.md) has not been field-tested.
+
 ## 2026-12-07: 0.6-alpha.2 review labels
 
 Synthetic upgrades include the published alpha.1 review schema, clean and

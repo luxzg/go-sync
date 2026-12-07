@@ -19,7 +19,7 @@ references are read-only guidance.
   [LEGACY_TOKENS.md](LEGACY_TOKENS.md), [MANUAL_TESTING.md](MANUAL_TESTING.md),
   [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) and
   [RELEASE_NOTES_0.5.md](RELEASE_NOTES_0.5.md) and
-  [alpha rollout instructions](RELEASE_NOTES_0.6-alpha.2.md). Follow the current authority map
+  [alpha upgrade instructions](RELEASE_NOTES_0.6-alpha.3.md). Follow the current authority map
   rather than reviving an older candidate-stage instruction.
 - Follow the installed skill's full `references/AGENT_RULES.md` and applicable
   `references/VALIDATION_AND_OPERATIONS.md` sections, subject to higher-priority
@@ -168,7 +168,7 @@ references are read-only guidance.
   maintenance record; keep helper pins aligned. Shared optional headless UI tools
   live at `~/dev/playwright-tools`, not a new per-project Playwright install.
   The opt-in admin UI can be tested using `./scripts/test-review-ui.sh`
-  with synthetic HTML and a disposable browser. Never use real browser profiles.
+  with a loopback TLS fixture and a disposable browser. Never use real browser profiles.
   Future shared SDK/tool locations follow the same
   user-managed convention.
 - The October 2026 maintenance baseline is recorded in MAINTENANCE. Go 1.26+

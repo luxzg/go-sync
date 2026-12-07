@@ -5,6 +5,14 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.6-alpha.3 - 2026-12-07 18:02 CET (Europe/Zagreb)
+
+- Refresh the admin page with form sign-in and logout, a dark layout, and
+  the same LAN, TLS, password and chain-approval policy.
+- Show pending requests for 48 hours, filter dated revocations by age without
+  removing them, and show throttled last-seen timestamps for approved chains.
+- Preserve existing decisions on upgrade. See the [release notes](RELEASE_NOTES_0.6-alpha.3.md).
+
 ## Release tooling - 2026-12-07 17:26 CET (Europe/Zagreb)
 
 - Add a guarded way to retire superseded 0.6 prerelease downloads without

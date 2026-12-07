@@ -135,12 +135,24 @@ func (s *reviewTestStore) setChainApproval(_ context.Context, id string, approve
 func reviewTestRequest(a *chainAdmin, method, body string) *http.Request {
 	r := httptest.NewRequest(method, "https://"+a.authority+"/", strings.NewReader(body))
 	r.RemoteAddr = "10.0.0.8:40000"
-	r.SetBasicAuth("admin", reviewTestPassword)
 	if method == "POST" {
 		r.Header.Set("Origin", "https://"+a.authority)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	return r
+}
+
+func reviewTestLogin(t *testing.T, a *chainAdmin, h http.Handler) *http.Cookie {
+	t.Helper()
+	r := reviewTestRequest(a, "POST", url.Values{"username": {"admin"}, "password": {reviewTestPassword}}.Encode())
+	r.URL.Path = "/login"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	cookies := w.Result().Cookies()
+	if w.Code != 303 || len(cookies) != 1 || cookies[0].Name != adminCookieName {
+		t.Fatal("login failed", w.Code)
+	}
+	return cookies[0]
 }
 
 func TestChainAdminRequestBoundary(t *testing.T) {
@@ -169,9 +181,9 @@ func TestChainAdminRequestBoundary(t *testing.T) {
 		{"missing origin", "POST", func(r *http.Request) { r.Header.Del("Origin") }, 403},
 		{"duplicate origin", "POST", func(r *http.Request) { r.Header.Add("Origin", "https://"+a.authority) }, 403},
 		{"cross origin read", "GET", func(r *http.Request) { r.Header.Set("Origin", "null") }, 403},
-		{"no credentials", "GET", func(r *http.Request) { r.Header.Del("Authorization") }, 401},
-		{"wrong account", "GET", func(r *http.Request) { r.SetBasicAuth("other", reviewTestPassword) }, 401},
-		{"wrong password", "GET", func(r *http.Request) { r.SetBasicAuth("admin", reviewTestPassword+"x") }, 401},
+		{"no credentials", "GET", func(*http.Request) {}, 200},
+		{"no session", "POST", func(*http.Request) {}, 401},
+		{"old Basic header ignored", "GET", func(r *http.Request) { r.SetBasicAuth("admin", reviewTestPassword) }, 200},
 		{"wrong path", "GET", func(r *http.Request) { r.URL.Path = "/command/" }, 404},
 		{"params in query", "POST", func(r *http.Request) { r.URL.RawQuery = "action=approve" }, 404},
 		{"wrong method", "PUT", func(*http.Request) {}, 405},
@@ -184,7 +196,7 @@ func TestChainAdminRequestBoundary(t *testing.T) {
 			if w.Code != tc.status || s.reads+s.writes != 0 {
 				t.Fatalf("status %d, reads/writes %d/%d", w.Code, s.reads, s.writes)
 			}
-			if (tc.status == 401) != (w.Header().Get("WWW-Authenticate") != "") {
+			if w.Header().Get("WWW-Authenticate") != "" {
 				t.Fatal("inappropriate Basic challenge")
 			}
 		})
@@ -196,8 +208,14 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	id := strings.Repeat("ab", 32)
 	s := &reviewTestStore{rows: []chainRecord{{ID: id, Status: "pending", FirstSeen: 1, UsernameHint: "12345678...90ABCDEF"}, {ID: strings.Repeat("c", 64), Status: "approved"}, {ID: strings.Repeat("d", 64), Status: "revoked", UsernameHint: "00000001...00000002"}}}
 	h := a.reviewHandler(s)
+	cookie := reviewTestLogin(t, a, h)
+	request := func(method, body string) *http.Request {
+		r := reviewTestRequest(a, method, body)
+		r.AddCookie(cookie)
+		return r
+	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, reviewTestRequest(a, "GET", ""))
+	h.ServeHTTP(w, request("GET", ""))
 	page := w.Body.String()
 	if w.Code != 200 || s.reads != 1 || s.writes != 0 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Fatal("list failed", w.Code)
@@ -205,7 +223,7 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	if strings.Contains(page, "<code>"+id+"</code>") || strings.Contains(page, "Fingerprint:") {
 		t.Fatal("internal decision ID was displayed")
 	}
-	for _, want := range []string{"<code>12345678...90ABCDEF</code>", "Waiting for this chain to reconnect", "<details><summary>", "brave://sync-internals/", "Identity &rarr; Username", "first 8 and last 8", "1970-01-01T00:00:01Z", "Approve chain", "Reject chain", "Revoke access", "Restore access"} {
+	for _, want := range []string{"12345678...90ABCDEF", "Waiting for this chain to reconnect", "<summary", "brave://sync-internals/", "Identity", "Log out", "Approve chain", "Reject chain", "Revoke access", "Restore access"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("missing UI text %q", want)
 		}
@@ -219,14 +237,14 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	if !strings.Contains(csp, "'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'") || strings.Contains(csp, "unsafe-inline") {
 		t.Fatal("stylesheet CSP mismatch")
 	}
-	token := regexp.MustCompile(`name="csrf" value="([a-f0-9]{64})"`).FindStringSubmatch(page)
+	token := regexp.MustCompile(`name="id" value="` + id + `"[^>]*>\s*<input[^>]*name="csrf" value="([a-f0-9]{64})"`).FindStringSubmatch(page)
 	if len(token) != 2 {
 		t.Fatal("missing CSRF token")
 	}
 	for _, action := range []string{"approve", "revoke"} {
 		form := url.Values{"id": {id}, "csrf": {token[1]}, "action": {action}}
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, reviewTestRequest(a, "POST", form.Encode()))
+		h.ServeHTTP(w, request("POST", form.Encode()))
 		if w.Code != 303 || w.Header().Get("Location") != "/" || s.id != id || s.approval != (action == "approve") {
 			t.Fatal("decision failed", action, w.Code)
 		}
@@ -236,7 +254,7 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	}
 	s.err = errors.New("private backend details")
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, reviewTestRequest(a, "GET", ""))
+	h.ServeHTTP(w, request("GET", ""))
 	if w.Code != 500 || strings.Contains(w.Body.String(), s.err.Error()) {
 		t.Fatal("unsafe store error")
 	}
@@ -246,7 +264,7 @@ func TestChainAdminInvalidForm(t *testing.T) {
 	a := testChainAdmin(t)
 	s := new(reviewTestStore)
 	id := strings.Repeat("b", 64)
-	form := url.Values{"id": {id}, "action": {"approve"}, "csrf": {a.formToken(id)}}.Encode()
+	form := url.Values{"id": {id}, "action": {"approve"}, "csrf": {a.formToken("test", id)}}.Encode()
 	for _, tc := range []struct {
 		name, body, media string
 		status            int
@@ -255,7 +273,7 @@ func TestChainAdminInvalidForm(t *testing.T) {
 		{"too large", strings.Repeat("x", 2049), "", 413}, {"duplicate", form + "&action=revoke", "", 400},
 		{"invalid ID", strings.Replace(form, id, "short", 1), "", 400}, {"invalid decision", strings.Replace(form, "approve", "delete", 1), "", 400},
 		{"other record", strings.Replace(form, id, strings.Repeat("a", 64), 1), "", 403},
-		{"wrong token", strings.Replace(form, a.formToken(id), "x", 1), "", 403},
+		{"wrong token", strings.Replace(form, a.formToken("test", id), "x", 1), "", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -263,7 +281,7 @@ func TestChainAdminInvalidForm(t *testing.T) {
 			if tc.media != "" {
 				r.Header.Set("Content-Type", tc.media)
 			}
-			a.changeApproval(w, r, s)
+			a.changeApproval(w, r, s, "test")
 			if w.Code != tc.status || s.writes != 0 {
 				t.Fatal("invalid form result", w.Code, s.writes)
 			}
@@ -276,8 +294,8 @@ func TestChainAdminLoginLimits(t *testing.T) {
 	s := new(reviewTestStore)
 	h := a.reviewHandler(s)
 	for i := 0; i <= adminPeerLimit; i++ {
-		r := reviewTestRequest(a, "GET", "")
-		r.SetBasicAuth("admin", "wrong")
+		r := reviewTestRequest(a, "POST", "username=admin&password=wrong")
+		r.URL.Path = "/login"
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if i < adminPeerLimit && w.Code != 401 || i == adminPeerLimit && (w.Code != 429 || w.Header().Get("Retry-After") == "") {
@@ -307,5 +325,78 @@ func TestChainAdminLoginLimits(t *testing.T) {
 	l.success(peer, newWindow)
 	if l.total != 0 || len(l.peers) != 0 {
 		t.Fatal("success reservation retained")
+	}
+}
+
+func TestChainAdminLogoutAndSessionBoundaries(t *testing.T) {
+	a := testChainAdmin(t)
+	store := new(reviewTestStore)
+	h := a.reviewHandler(store)
+	cookie := reviewTestLogin(t, a, h)
+	second := reviewTestLogin(t, a, h)
+	if !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" ||
+		cookie.SameSite != http.SameSiteStrictMode || cookie.MaxAge != int(adminSessionTTL.Seconds()) ||
+		cookie.Value == second.Value {
+		t.Fatal("invalid or reused session cookie")
+	}
+	send := func(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
+		r := reviewTestRequest(a, method, body)
+		r.URL.Path = path
+		r.AddCookie(c)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	formFor := func(c *http.Cookie) string {
+		return url.Values{"csrf": {a.formToken(c.Value, "logout")}}.Encode()
+	}
+	if w := send("POST", "/logout", formFor(second), cookie); w.Code != 403 {
+		t.Fatal("different session's logout token accepted", w.Code)
+	}
+	if w := send("GET", "/logout", "", cookie); w.Code != 405 {
+		t.Fatal("GET could log out", w.Code)
+	}
+	w := send("POST", "/logout", formFor(cookie), cookie)
+	cleared := w.Result().Cookies()
+	if w.Code != 303 || len(cleared) != 1 || cleared[0].MaxAge != -1 {
+		t.Fatal("logout did not clear the cookie", w.Code)
+	}
+	if w := send("POST", "/", "", cookie); w.Code != 401 {
+		t.Fatal("logged-out session still accepted", w.Code)
+	}
+	if w := send("GET", "/", "", second); w.Code != 200 || store.reads != 1 {
+		t.Fatal("logout invalidated a different session", w.Code)
+	}
+	a.sessions[second.Value] = time.Now().Add(-time.Second)
+	if w := send("POST", "/", "", second); w.Code != 401 {
+		t.Fatal("expired session accepted", w.Code)
+	}
+	for i := 0; i < adminSessionLimit; i++ {
+		if a.newSession("") == "" {
+			t.Fatal("expired session was not reaped")
+		}
+	}
+	if a.newSession("") != "" {
+		t.Fatal("accepted session beyond configured limit")
+	}
+}
+
+func TestChainAdminRevokedWindows(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	day := 24 * time.Hour
+	rows := []chainRecord{
+		{Status: "pending"},
+		{Status: "approved"},
+		{Status: "revoked"},
+	}
+	for _, age := range []int{1, 7, 8, 30, 31, 365, 366} {
+		// First-seen time must not affect the filter.
+		rows = append(rows, chainRecord{Status: "revoked", FirstSeen: 1, RevokedAt: now.Add(-time.Duration(age) * day).Unix()})
+	}
+	for window, count := range map[string]int{"week": 2, "month": 4, "year": 6} {
+		got := reviewView(rows, window, now)
+		if len(got.Revoked) != count || len(got.Pending) != 1 || len(got.Approved) != 1 || len(got.Undated) != 1 {
+			t.Fatalf("unexpected %s view: %+v", window, got)
+		}
 	}
 }
