@@ -137,7 +137,11 @@ class ReleasePipelineTests(unittest.TestCase):
 
     def test_alpha_packages_and_verification(self):
         paths = github.asset_paths(self.dist, ALPHA)
-        for arch, cgo in release.TARGETS.values():
+        self.assertEqual(len(paths), 6)
+        for tag in (ALPHA, "0.6-alpha.2", "0.6-alpha.10"):
+            self.assertEqual(set(release.targets_for(tag).values()), {("amd64", False), ("amd64", True)})
+        self.assertEqual(release.targets_for("0.6"), release.TARGETS)
+        for arch, cgo in release.targets_for(ALPHA).values():
             prefix = f"sync-lite-{ALPHA}-linux-{arch}" + ("-cgo" if cgo else "")
             with tarfile.open(paths[prefix + ".tar.gz"]) as archive:
                 notes = f"RELEASE_NOTES_{ALPHA}.md"

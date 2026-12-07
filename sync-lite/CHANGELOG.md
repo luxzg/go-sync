@@ -9,7 +9,10 @@ were not recorded.
 
 - Add optional chain approval before any sync command and a separate, private
   HTTPS admin listener. Existing services keep their normal behavior by default.
+- Drain both listeners on shutdown so in-flight admin decisions can finish
+  and receive acknowledgement before SQLite closes.
 - Add explicit alpha-tag support in staging, updates and GitHub release tooling.
+  Limit 0.6 prerelease binaries to Linux x86-64 only.
   See the [alpha guide](RELEASE_NOTES_0.6-alpha.1.md) before updating from 0.5.
   No final 0.6 release or production browser test is implied.
 

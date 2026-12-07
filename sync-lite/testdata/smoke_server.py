@@ -56,6 +56,7 @@ def run_server(binary, directory, tls, requested_signal, seed=False):
         TLS_CERT_FILE=str(directory / "cert.pem") if tls else "",
         TLS_KEY_FILE=str(directory / "key.pem") if tls else "",
         BLOCKED_CLIENT_IDS="",
+        CHAIN_REVIEW="0",
         HIGH_DEVICE_LIMIT_CLIENT_IDS="",
     )
     context = ssl.create_default_context(cafile=str(directory / "cert.pem")) if tls else None

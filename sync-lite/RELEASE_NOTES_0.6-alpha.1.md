@@ -2,6 +2,8 @@
 
 This is an opt-in testing release. **0.5 remains the stable release.** There
 is no automatic upgrade and no final 0.6 release pending publication.
+The 0.6 alphas ship Linux x86-64 binaries only: static modernc (preferred)
+and optional CGO/mattn. Other architecture downloads remain on stable 0.5.
 The default server still accepts authenticated Brave chains exactly as in
 0.5, with no admin listener or review table created on a fresh database.
 
@@ -52,7 +54,9 @@ CHAIN_ADMIN_HOST=go-sync-lite.your-domain.com
 CHAIN_ADMIN_PASSWORD_HASH='paste-the-generated-hash-here'
 ```
 
-4. Restart with `sudo systemctl restart sync-lite` and check
+4. Before restarting, temporarily prevent **all** clients from reaching the
+   sync port (not the admin port), for example with your LAN firewall.
+   Restart with `sudo systemctl restart sync-lite` and check
    `sudo systemctl status sync-lite --no-pager`. From the LAN open
    `https://go-sync-lite.your-domain.com:8296/`; use the username **admin**.
    Do not bypass certificate warnings. The admin listener requires a dedicated
@@ -62,14 +66,18 @@ CHAIN_ADMIN_PASSWORD_HASH='paste-the-generated-hash-here'
 
 ## Test your existing chain
 
-- **Pending:** Existing chains are not grandfathered. While only your known
-  clients can reach the sync listener, let one of them sync. Refresh the
-  admin page. It shows a SHA-256 fingerprint of the authenticated chain
-  public key and first-seen time, not device names, URLs or content. Do
-  not approve an unrecognized entry, or assume the newest is yours on a shared
-  network. If ambiguous, isolate access to your known client first.
+- **Pending:** Existing chains are not grandfathered. With the sync port
+  still blocked, note the fingerprints already on the admin page. Allow only
+  one known client to reach the sync port and wait for it to try syncing.
+  Refresh the page. Approve only if **exactly one new fingerprint** appeared
+  and only that client could have caused it. A retry of an already-pending
+  chain does not create a new row or refresh its first-seen time. If the
+  result is ambiguous, leave entries unapproved; pending entries expire after
+  24 hours without re-enrollment. Keep the port isolated for a clean retry.
+  The page shows no device names, URLs, sync codes or content.
 - **Approve:** Select the matching row and approve it. Both devices in the
-  chain share that identity. On the next sync attempt, create a disposable
+  chain share that identity. Restore normal trusted-LAN access to the sync
+  port so the other device can connect. On the next sync attempt, create a disposable
   bookmark on one and confirm it reaches the other; edit it and check the
   reverse direction. Never share your sync code or token for diagnosis.
 - **Deny/revoke:** An independent test chain must remain unable to upload or

@@ -126,11 +126,11 @@ func runServer() error {
 			serverErr = nil
 		}
 	}
+	servers := []*http.Server{srv}
 	if adminServer != nil {
-		tracker.beginShutdown()
-		serverErr = errors.Join(serverErr, adminServer.Close())
+		servers = append(servers, adminServer)
 	}
-	return errors.Join(serverErr, stopServer(srv, tracker, db, 10*time.Second, 5*time.Second))
+	return errors.Join(serverErr, stopServers(tracker, db, 10*time.Second, 5*time.Second, servers...))
 }
 
 func getenvDefault(key string, fallback string) string {

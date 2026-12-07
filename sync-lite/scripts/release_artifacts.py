@@ -33,6 +33,12 @@ DOCS = (
 LEGAL = re.compile(r"^(licen[cs]e|copying|notice|copyright|patents)([._-].*)?$", re.I)
 
 
+def targets_for(release):
+    if release.startswith("0.6-alpha."):
+        return {key: spec for key, spec in TARGETS.items() if spec[0] == "amd64"}
+    return TARGETS
+
+
 def environment(cgo=False, arch="amd64"):
     result = {k: v for k, v in os.environ.items() if not k.startswith(("GO", "CGO_", "GIT_"))}
     result.update(
@@ -188,9 +194,10 @@ def verify(directory, revision, release):
         actual.add(name)
     if actual != expected:
         raise ValueError("Incomplete checksum manifest")
-    if set(manifest["binaries"]) != TARGETS.keys():
+    targets = targets_for(release)
+    if set(manifest["binaries"]) != targets.keys():
         raise ValueError("Incomplete or unexpected release target matrix")
-    for target, (arch, cgo) in TARGETS.items():
+    for target, (arch, cgo) in targets.items():
         details = manifest["binaries"][target]
         info = regular(directory / (details["file"] + ".build-info.txt")).read_text()
         if info.partition("\n")[0] != f"{details['file']}: {GO_VERSION}":
@@ -234,7 +241,7 @@ def build():
         source_lite = source_root / "sync-lite"
         manifest = {"version": release, "revision": revision, "go": GO_VERSION, "binaries": {}}
         infos = []
-        for target, (arch, cgo) in TARGETS.items():
+        for target, (arch, cgo) in targets_for(release).items():
             backend = "mattn" if cgo else "modernc"
             label = f"linux-{arch}" + ("-cgo" if cgo else "")
             filename = f"sync-lite-{label}"

@@ -40,7 +40,7 @@ def preflight():
 
 def asset_paths(directory, version):
     names = [f"sync-lite-{version}-linux-{arch}{'-cgo' if cgo else ''}.tar.gz"
-             for arch, cgo in artifacts.TARGETS.values()]
+             for arch, cgo in artifacts.targets_for(version).values()]
     names += [f"go-sync-lite-{version}-source.tar.gz", "SHA256SUMS.downloads",
               "release-manifest.json", "stage-release.sh"]
     return {name: artifacts.regular(directory / name) for name in names}

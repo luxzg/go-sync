@@ -30,7 +30,7 @@ func TestAuditA09RefusesCleanupUnderStuckHandler(t *testing.T) {
 	}()
 	<-started
 	srv := newHTTPServer("", tracker)
-	err := stopServer(srv, tracker, h.db, 20*time.Millisecond, 20*time.Millisecond)
+	err := stopServers(tracker, h.db, 20*time.Millisecond, 20*time.Millisecond, srv)
 	if err == nil || !strings.Contains(err.Error(), "cleanup skipped") {
 		close(release)
 		<-finished
@@ -50,7 +50,7 @@ func TestAuditA09RefusesCleanupUnderStuckHandler(t *testing.T) {
 	}
 	close(release)
 	<-finished
-	if err := stopServer(srv, tracker, h.db, time.Second, time.Second); err != nil {
+	if err := stopServers(tracker, h.db, time.Second, time.Second, srv); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.db.db.Ping(); err == nil {
@@ -74,13 +74,70 @@ func TestAuditA09ForceCancelsAndDrains(t *testing.T) {
 		}
 	}()
 	<-started
-	err := stopServer(srv.Config, tracker, h.db, 20*time.Millisecond, time.Second)
+	err := stopServers(tracker, h.db, 20*time.Millisecond, time.Second, srv.Config)
 	if err == nil {
 		t.Fatal("forced shutdown misreported as clean")
 	}
 	<-clientDone
 	if err := h.db.db.Ping(); err == nil {
 		t.Fatal("forced/drained database not closed")
+	}
+}
+
+func TestAuditA09AdminDecisionDrainsWithSync(t *testing.T) {
+	h, cleanup := newTestHandler(t)
+	defer cleanup()
+	ctx := context.Background()
+	if err := h.db.initChainReview(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, key := mustToken(t)
+	if _, err := h.db.admitChain(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := h.db.listChains(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("expected one pending test chain", err)
+	}
+	tracker := newHandlerTracker(http.NotFoundHandler())
+	syncSrv := httptest.NewServer(tracker)
+	defer syncSrv.Close()
+	started, shuttingDown := make(chan struct{}), make(chan struct{})
+	adminSrv := httptest.NewServer(tracker.track(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-shuttingDown:
+		case <-r.Context().Done():
+			return
+		}
+		if err := h.db.setChainApproval(r.Context(), rows[0].ID, true); err != nil {
+			http.Error(w, "decision not saved", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	defer adminSrv.Close()
+	adminSrv.Config.RegisterOnShutdown(func() { close(shuttingDown) })
+	response := make(chan int, 1)
+	go func() {
+		resp, err := adminSrv.Client().Post(adminSrv.URL, "text/plain", nil)
+		if err != nil {
+			response <- 0
+			return
+		}
+		defer resp.Body.Close()
+		response <- resp.StatusCode
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("admin request never started")
+	}
+	if err := stopServers(tracker, h.db, 5*time.Second, time.Second, syncSrv.Config, adminSrv.Config); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-response; code != http.StatusNoContent {
+		t.Fatalf("admin decision not acknowledged: status %d", code)
 	}
 }
 

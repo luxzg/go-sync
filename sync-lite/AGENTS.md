@@ -198,6 +198,8 @@ references are read-only guidance.
   field-tested. Documentation-only updates do not bump version.
 - The 0.6 series is prerelease-only until the operator explicitly approves
   final release. Use increasing `0.6-alpha.N` tags; never mark an alpha latest.
+  Build and publish only Linux x86-64 binaries for these prereleases. Keep
+  the full stable target matrix and previously published assets unchanged.
   Helpers installed for 0.5 need a one-time refresh to parse prerelease tags.
   Keep review off by default. When on, require chain admission after upstream
   authentication but before all sync commands, including both endpoint aliases.

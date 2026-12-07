@@ -62,15 +62,24 @@ func (t *handlerTracker) beginShutdown() {
 	}
 }
 
-func stopServer(srv *http.Server, t *handlerTracker, db *SQLiteStore, grace, forced time.Duration) error {
+func stopServers(t *handlerTracker, db *SQLiteStore, grace, forced time.Duration, servers ...*http.Server) error {
 	t.beginShutdown()
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
-	shutdownErr := srv.Shutdown(ctx)
-	cancel()
-	var closeErr error
-	if shutdownErr != nil {
-		closeErr = srv.Close()
+	results := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() {
+			err := srv.Shutdown(ctx)
+			if err != nil {
+				err = errors.Join(err, srv.Close())
+			}
+			results <- err
+		}()
 	}
+	var shutdownErr error
+	for range servers {
+		shutdownErr = errors.Join(shutdownErr, <-results)
+	}
+	cancel()
 	timer := time.NewTimer(forced)
 	defer timer.Stop()
 	select {
@@ -78,11 +87,11 @@ func stopServer(srv *http.Server, t *handlerTracker, db *SQLiteStore, grace, for
 	case <-timer.C:
 		// Do not close/checkpoint beneath a handler that did not stop. The
 		// caller exits with failure; committed WAL is recovered on next open.
-		return errors.Join(shutdownErr, closeErr, fmt.Errorf("active handlers did not drain; SQLite cleanup skipped"))
+		return errors.Join(shutdownErr, fmt.Errorf("active handlers did not drain; SQLite cleanup skipped"))
 	}
 	cpCtx, cpCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cpCancel()
 	checkpointErr := db.CheckpointTruncate(cpCtx)
 	dbErr := db.Close()
-	return errors.Join(shutdownErr, closeErr, checkpointErr, dbErr)
+	return errors.Join(shutdownErr, checkpointErr, dbErr)
 }
