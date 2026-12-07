@@ -5,6 +5,13 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## Release tooling - 2026-12-07 17:26 CET (Europe/Zagreb)
+
+- Add a guarded way to retire superseded 0.6 prerelease downloads without
+  deleting their source tags or changing the stable release. No binary change.
+- Retire the alpha.1 release and its downloads after alpha.2 publication.
+  The alpha.1 Git tag remains available for source history and upgrade tests.
+
 ## 0.6-alpha.2 - 2026-12-07 17:20 CET (Europe/Zagreb)
 
 - Show the first and last eight characters of the Brave Sync Username in

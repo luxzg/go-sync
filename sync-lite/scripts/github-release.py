@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Publish the verified sync-lite release for the current committed master."""
+"""Publish verified sync-lite releases and retire superseded 0.6 alphas."""
 
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ REPO = "luxzg/go-sync"
 REMOTE_URLS = {f"git@github.com:{REPO}.git", f"https://github.com/{REPO}.git"}
 BRANCH = "refs/heads/master"
 MODES = ("check", "push-tag", "draft", "verify", "publish")
+ALPHA_TAG = re.compile(r"v0\.6-alpha\.([1-9][0-9]{0,5})")
 ENV = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")
 
 
@@ -105,11 +107,50 @@ def publish_draft(tag, prerelease):
     return published
 
 
+def retire_alpha(old_tag, successor_tag):
+    old, successor = (ALPHA_TAG.fullmatch(tag) for tag in (old_tag, successor_tag))
+    if not old or not successor or int(old[1]) >= int(successor[1]):
+        raise ValueError("Retirement requires two ascending v0.6-alpha.N tags")
+    current = find_release(successor_tag)
+    check_channel(current, successor_tag, True)
+    if current["draft"] or not any(a["state"] == "uploaded" for a in current["assets"]):
+        raise ValueError("The replacement alpha must be public with uploaded assets")
+    retired = find_release(old_tag)
+    if retired is not None:
+        check_channel(retired, old_tag, True)
+        if retired["draft"]:
+            raise ValueError("Refusing to retire a draft")
+    stable = api("/releases/latest")
+    if stable["tag_name"] in (old_tag, successor_tag) or stable["draft"] or stable["prerelease"]:
+        raise ValueError("Latest must be a separate stable release")
+    ref = "refs/tags/" + old_tag
+    before = remote_refs(ref)
+    if ref not in before or ref + "^{}" not in before:
+        raise ValueError("The original annotated tag must exist on the fork")
+    if retired is not None:
+        # Delete only the release object and its assets, never the Git ref.
+        command("gh", "api", "--hostname", "github.com", "--method", "DELETE",
+                f"repos/{REPO}/releases/{int(retired['id'])}")
+    after = remote_refs(ref)
+    if find_release(old_tag) is not None or any(after.get(key) != before[key] for key in (ref, ref + "^{}")):
+        raise ValueError("Could not verify release removal and tag preservation")
+    replacement = find_release(successor_tag)
+    check_channel(replacement, successor_tag, True)
+    if replacement["draft"] or replacement["id"] != current["id"] or api("/releases/latest")["id"] != stable["id"]:
+        raise ValueError("The replacement alpha or stable latest changed unexpectedly")
+    print(f"Retired {old_tag} release; Git tag retained. {successor_tag} remains published; {stable['tag_name']} remains latest.")
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         print("Usage: ./scripts/github-release.py {" + "|".join(MODES) + "}")
         print("Uses the current committed sync-lite version and existing verified dist/ files.")
+        print("With explicit authorization: ./scripts/github-release.py retire-alpha OLD_TAG NEW_TAG")
+        return
+    if len(args) == 3 and args[0] == "retire-alpha":
+        preflight()
+        retire_alpha(*args[1:])
         return
     if len(args) != 1 or args[0] not in MODES:
         raise ValueError("Choose one documented release mode")

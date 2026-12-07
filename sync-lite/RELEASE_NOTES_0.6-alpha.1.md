@@ -1,5 +1,8 @@
 # sync-lite 0.6-alpha.1: LAN chain approval
 
+Historical notes: alpha.1 downloads have been retired. Use the
+[alpha.2 upgrade guide](RELEASE_NOTES_0.6-alpha.2.md) instead.
+
 This is an opt-in testing release. **0.5 remains the stable release.** There
 is no automatic upgrade and no final 0.6 release pending publication.
 The 0.6 alphas ship Linux x86-64 binaries only: static modernc (preferred)

@@ -354,7 +354,10 @@ test mode itself.
 For authorized publication only, use the separate `gh` helper from `sync-lite/`
 after building and verifying the final committed `master` revision. It uses
 the operator's authenticated `gh` and Git setup for `luxzg/go-sync`. Without a
-mode it shows usage; it accepts no remote, file, version, or command overrides.
+mode it shows usage; publication accepts no remote, file, version, or command overrides.
+The separate, explicitly authorized `retire-alpha OLD_TAG NEW_TAG` mode
+deletes only an older 0.6 prerelease and its downloadable assets after verifying
+that its successor is public. It preserves the old Git tag and stable release.
 
 ```bash
 ./scripts/github-release.py check

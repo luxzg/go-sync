@@ -231,5 +231,33 @@ cp -- "$DIST/$file" "$2"
             api.assert_called_once_with("/releases/latest")
 
 
+class RetireAlphaTests(unittest.TestCase):
+    def test_retirement_deletes_only_old_release_object(self):
+        old = {"tag_name": TAG, "id": 13, "prerelease": True, "draft": False}
+        next_tag = "v0.6-alpha.2"
+        successor = {**old, "tag_name": next_tag, "id": 14, "assets": [{"state": "uploaded"}]}
+        ref = "refs/tags/" + TAG
+        refs = {ref: "a" * 40, ref + "^{}": "b" * 40}
+        with (patch.object(github, "find_release", side_effect=[successor, old, None, successor]),
+              patch.object(github, "api", return_value=STABLE),
+              patch.object(github, "remote_refs", return_value=refs),
+              patch.object(github, "command") as command):
+            github.retire_alpha(TAG, next_tag)
+            command.assert_called_once_with("gh", "api", "--hostname", "github.com", "--method", "DELETE",
+                                            f"repos/{github.REPO}/releases/13")
+
+    def test_retirement_refuses_stable_or_unpublished_successor(self):
+        with patch.object(github, "command") as command:
+            for old, successor in (("v0.5", TAG), ("v0.6-alpha.2", TAG), (TAG, "v0.6")):
+                with self.assertRaisesRegex(ValueError, "ascending"):
+                    github.retire_alpha(old, successor)
+            next_tag = "v0.6-alpha.2"
+            draft = {"tag_name": next_tag, "prerelease": True, "draft": True}
+            with patch.object(github, "find_release", return_value=draft):
+                with self.assertRaisesRegex(ValueError, "must be public"):
+                    github.retire_alpha(TAG, next_tag)
+            command.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
