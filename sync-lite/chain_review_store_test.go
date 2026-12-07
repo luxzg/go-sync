@@ -88,7 +88,7 @@ func TestChainReviewStoreLifecycle(t *testing.T) {
 	start := time.Now().Unix()
 	reviewTestAdmit(t, s, strings.ToUpper(reviewTestKey), false)
 	records := reviewTestList(t, s)
-	if len(records) != 1 || records[0].ID != reviewTestID || records[0].Status != "pending" ||
+	if len(records) != 1 || records[0].ID != reviewTestID || records[0].UsernameHint != "00010203...1C1D1E1F" || records[0].Status != "pending" ||
 		records[0].FirstSeen < start || records[0].FirstSeen > time.Now().Unix() {
 		t.Fatalf("unexpected first enrollment: %+v", records)
 	}
@@ -225,7 +225,7 @@ func TestChainReviewStoreDecisionCapacity(t *testing.T) {
 	s := sqliteTestOpen(t, ":memory:")
 	reviewTestInit(t, s)
 	reviewTestExec(t, s, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
-		INSERT INTO chain_review SELECT printf('%064x', i), 'revoked', 1 FROM seq`, chainRecordLimit)
+		INSERT INTO chain_review(id,status,first_seen) SELECT printf('%064x', i), 'revoked', 1 FROM seq`, chainRecordLimit)
 	reviewTestAdmit(t, s, reviewTestKey, false)
 	if got := reviewTestList(t, s); len(got) != chainRecordLimit {
 		t.Fatalf("decision capacity: %d rows", len(got))
@@ -233,4 +233,32 @@ func TestChainReviewStoreDecisionCapacity(t *testing.T) {
 	if err := s.setChainApproval(t.Context(), reviewTestID, true); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("new identity recorded over capacity: %v", err)
 	}
+}
+
+func TestChainReviewUsernameBackfillAndAmbiguity(t *testing.T) {
+	s := sqliteTestOpen(t, ":memory:")
+	reviewTestExec(t, s, `CREATE TABLE chain_review(id TEXT PRIMARY KEY, status TEXT NOT NULL, first_seen INTEGER NOT NULL) WITHOUT ROWID, STRICT`)
+	reviewTestExec(t, s, `INSERT INTO chain_review VALUES(?, 'approved', 12345)`, reviewTestID)
+	reviewTestInit(t, s)
+	ctx := t.Context()
+	if row := reviewTestList(t, s)[0]; row.UsernameHint != "" || row.Status != "approved" || row.FirstSeen != 12345 {
+		t.Fatal("migration changed existing decision or invented a username", row)
+	}
+	reviewTestAdmit(t, s, reviewTestKey, true)
+	row := reviewTestList(t, s)[0]
+	if row.UsernameHint != "00010203...1C1D1E1F" || row.FirstSeen != 12345 {
+		t.Fatal("unexpected authenticated backfill", row)
+	}
+	other := reviewTestKey[:8] + strings.Repeat("ee", 24) + reviewTestKey[56:]
+	reviewTestAdmit(t, s, other, false)
+	for _, row := range reviewTestList(t, s) {
+		if !row.Ambiguous || row.UsernameHint != "00010203...1C1D1E1F" {
+			t.Fatal("duplicate presentation label not flagged", row)
+		}
+		if err := s.setChainApproval(ctx, row.ID, true); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("approval accepted an ambiguous label", err)
+		}
+	}
+	reviewTestAdmit(t, s, reviewTestKey, true)
+	reviewTestAdmit(t, s, other, false)
 }

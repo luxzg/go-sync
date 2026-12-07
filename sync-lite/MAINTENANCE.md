@@ -1,5 +1,13 @@
 # Maintenance Record
 
+## 2026-12-07: 0.6-alpha.2 review labels
+
+Synthetic upgrades include the published alpha.1 review schema, clean and
+committed-WAL snapshots, cross-driver approval and reopen with the older
+binary. The new `./scripts/test-review-ui.sh` checks keyboard and emulated
+touch on the rendered admin page using the shared Playwright installation.
+No live database or browser profile is used. See the [LAN test](RELEASE_NOTES_0.6-alpha.2.md).
+
 ## 2026-12-07: 0.6-alpha.1 chain approval
 
 The full checks passed on Go 1.27.4, including both SQLite race suites,

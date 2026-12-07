@@ -318,9 +318,14 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
 	"seen": func(s int64) string { return time.Unix(s, 0).UTC().Format(time.RFC3339) },
 }).Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chain review | sync-lite</title><style>` + chainReviewCSS + `</style></head>
-<body><main><h1>Chain review</h1><p>Verify the full SHA-256 fingerprint before changing access.</p>
-{{range .Rows}}<section><h2>{{.Status}}</h2><p>Fingerprint: <code>{{.ID}}</code></p><p>First seen: {{seen .FirstSeen}}</p>
+<body><main><h1>Chain review</h1><p>Match the shortened Brave Sync Username with the requester before approving their chain.</p>
+<details><summary><span aria-hidden="true">&#9432;</span> Where do I find my Brave Sync Username?</summary>
+<p>On desktop or Android, enter <strong>brave://sync-internals/</strong> in Brave's address bar.
+On the About tab, find <strong>Identity &rarr; Username</strong> (not Client ID).
+Ignore spaces and the <strong>@brave.com</strong> suffix. Privately share only the first 8 and last 8 hexadecimal characters with the admin.
+All devices on the same chain share this username. Never share sync words, QR codes, tokens or screenshots.</p></details>
+{{range .Rows}}<section><h2>{{.Status}}</h2><p>Brave Sync Username: {{if .UsernameHint}}<code>{{.UsernameHint}}</code>{{if .Ambiguous}}Multiple chains match; do not identify a requester by this label.{{end}}{{else}}Waiting for this chain to reconnect.{{end}}</p><p>First seen: {{seen .FirstSeen}}</p>
 <form action="/" method="post"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="csrf" value="{{call $.Token .ID}}">
-{{if or (eq .Status "pending") (eq .Status "revoked")}}<button name="action" value="approve">{{if eq .Status "revoked"}}Restore access{{else}}Approve chain{{end}}</button>{{end}}
+{{if and .UsernameHint (not .Ambiguous) (or (eq .Status "pending") (eq .Status "revoked"))}}<button name="action" value="approve">{{if eq .Status "revoked"}}Restore access{{else}}Approve chain{{end}}</button>{{end}}
 {{if or (eq .Status "pending") (eq .Status "approved")}}<button name="action" value="revoke">{{if eq .Status "pending"}}Reject chain{{else}}Revoke access{{end}}</button>{{end}}</form></section>
 {{else}}<p>No chains to review.</p>{{end}}</main></body></html>`))

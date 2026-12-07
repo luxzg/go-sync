@@ -194,7 +194,7 @@ func TestChainAdminRequestBoundary(t *testing.T) {
 func TestChainAdminReviewFlow(t *testing.T) {
 	a := testChainAdmin(t)
 	id := strings.Repeat("ab", 32)
-	s := &reviewTestStore{rows: []chainRecord{{ID: id, Status: "pending", FirstSeen: 1}, {ID: strings.Repeat("c", 64), Status: "approved"}, {ID: strings.Repeat("d", 64), Status: "revoked"}}}
+	s := &reviewTestStore{rows: []chainRecord{{ID: id, Status: "pending", FirstSeen: 1, UsernameHint: "12345678...90ABCDEF"}, {ID: strings.Repeat("c", 64), Status: "approved"}, {ID: strings.Repeat("d", 64), Status: "revoked", UsernameHint: "00000001...00000002"}}}
 	h := a.reviewHandler(s)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, reviewTestRequest(a, "GET", ""))
@@ -202,7 +202,10 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	if w.Code != 200 || s.reads != 1 || s.writes != 0 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Fatal("list failed", w.Code)
 	}
-	for _, want := range []string{id, "1970-01-01T00:00:01Z", "Approve chain", "Reject chain", "Revoke access", "Restore access"} {
+	if strings.Contains(page, "<code>"+id+"</code>") || strings.Contains(page, "Fingerprint:") {
+		t.Fatal("internal decision ID was displayed")
+	}
+	for _, want := range []string{"<code>12345678...90ABCDEF</code>", "Waiting for this chain to reconnect", "<details><summary>", "brave://sync-internals/", "Identity &rarr; Username", "first 8 and last 8", "1970-01-01T00:00:01Z", "Approve chain", "Reject chain", "Revoke access", "Restore access"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("missing UI text %q", want)
 		}

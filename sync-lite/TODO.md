@@ -2,7 +2,7 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Updated 2026-12-05 for version `0.5`. This file contains remaining work; completed
+Updated 2026-12-07 for testing `0.6-alpha.2` from stable `0.5`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
 Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed `0.5`
 running after the December 5 backup and update, and tabs appearing in history
@@ -69,9 +69,9 @@ operator validation remain distinct.
 
 ## P3: Optional Access Control And Coverage
 
-- Field-test [0.6-alpha.1 chain approval](RELEASE_NOTES_0.6-alpha.1.md) on the
+- Field-test [0.6-alpha.2 chain approval](RELEASE_NOTES_0.6-alpha.2.md) on the
   trusted LAN: explicit 0.5 upgrade, unchanged default behavior, pending/retry,
-  admin approval, same-chain multi-device sync, independent chain denial,
+  shortened Username match, admin approval, same-chain multi-device sync, independent chain denial,
   revocation and restart. Wait for explicit operator acceptance before final 0.6.
 - Preferences were only partly tested across desktop and Android. Same-platform
   coverage and exact client/version combinations remain unrecorded.

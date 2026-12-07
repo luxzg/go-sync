@@ -5,6 +5,10 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- On 2026-12-07 the operator confirmed the same **Identity → Username** on
+  desktop and Android Brave. This verifies where to find the value, not that
+  alpha.1 or alpha.2 was deployed. The next field test starts at alpha.2.
+
 - Implemented the opt-in LAN-only chain review admin service and explicit
   alpha version handling for the updater and release helpers. On-server and
   real-browser acceptance remain open. No automatic enrollment, automatic

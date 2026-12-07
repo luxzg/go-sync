@@ -5,6 +5,16 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.6-alpha.2 - 2026-12-07 17:20 CET (Europe/Zagreb)
+
+- Show the first and last eight characters of the Brave Sync Username in
+  chain review. The info control explains where to find it on desktop and
+  Android. The full digest remains the internal decision key.
+- Preserve existing decisions; populate old rows' labels on their next
+  authenticated request. Refuse approval if the label is missing or ambiguous.
+- Alpha.1 was not operator-tested. Start LAN testing directly with
+  [alpha.2](RELEASE_NOTES_0.6-alpha.2.md); 0.5 remains stable.
+
 ## 0.6-alpha.1 - 2026-12-07 17:00 CET (Europe/Zagreb)
 
 - Add optional chain approval before any sync command and a separate, private

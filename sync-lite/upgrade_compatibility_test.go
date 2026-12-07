@@ -56,7 +56,21 @@ func TestUpgradeFixture(t *testing.T) {
 		t.Fatalf("synchronous=%d, want FULL(2): %v", synchronous, err)
 	}
 	expectedPath := filepath.Join(dir, "expected.json")
+	crossDriver := strings.HasPrefix(filepath.Base(dir), "cross-driver-")
 	if stage == "seed" {
+		// If this archived release supports chain review, seed its actual
+		// schema with a pending row before the current binary ever opens it.
+		if old, ok := any(s).(interface {
+			initChainReview(context.Context) error
+			admitChain(context.Context, string) (bool, error)
+		}); ok && crossDriver {
+			if err := old.initChainReview(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if allowed, err := old.admitChain(ctx, strings.Repeat("12", 32)); allowed || err != nil {
+				t.Fatal("could not seed archived pending row", err)
+			}
+		}
 		fixture, err := os.ReadFile("testdata/v0.2.sql")
 		if err != nil {
 			t.Fatal(err)
@@ -91,7 +105,7 @@ func TestUpgradeFixture(t *testing.T) {
 		}
 		// In the cross-driver leg opt into review before reopening with the
 		// archived binary. Other legs continue to verify the default-off schema.
-		if filepath.Base(dir) == "cross-driver-clean" || filepath.Base(dir) == "cross-driver-wal" {
+		if crossDriver {
 			if stage != "old-version" {
 				review, ok := any(s).(interface {
 					initChainReview(context.Context) error

@@ -6,8 +6,9 @@ Minimal Brave Sync server implementation for small self-hosted setups.
 both SQLite drivers, and incorporates the reviewed Brave upstream changes.
 See the [changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES_0.5.md).
 
-**Testing track:** [0.6-alpha.1](RELEASE_NOTES_0.6-alpha.1.md) adds opt-in
-chain approval. The stable release is still 0.5. Use an explicit alpha tag
+**Testing track:** [0.6-alpha.2](RELEASE_NOTES_0.6-alpha.2.md) adds opt-in
+chain approval with a shortened Brave Sync Username and in-page help for
+desktop and Android requesters. The stable release is still 0.5. Use an explicit alpha tag
 only if you want to test; no browser reset or new sync chain is required.
 
 This is a fork of https://github.com/brave/go-sync.
@@ -106,7 +107,7 @@ Upstream repository changes are reviewed separately from release tags. See the
 [upstream-sync policy](AGENTS.md#syncing-the-fork-with-upstream).
 
 ## Version
-- Stable version: `0.5` (2026-12-05); development prerelease: `0.6-alpha.1`
+- Stable version: `0.5` (2026-12-05); development prerelease: `0.6-alpha.2`
 - Last operator-tested release: `0.5` (2026-12-05, limited tab/history check)
 
 Documentation updates do not change the binary version. Minor versions count upward as
@@ -680,7 +681,7 @@ only if your installation deliberately uses another layout.
 ## Public Hosting
 With stable 0.5, or with review off, any reachable Brave chain can use the
 server. Use network restrictions if access should be limited. For the new
-opt-in policy, see the [LAN chain-review setup and test](RELEASE_NOTES_0.6-alpha.1.md).
+opt-in policy, see the [LAN chain-review setup and test](RELEASE_NOTES_0.6-alpha.2.md).
 The admin port must stay private. Admission controls **whole chains**:
 anyone with an approved chain's sync code can still join that chain.
 
