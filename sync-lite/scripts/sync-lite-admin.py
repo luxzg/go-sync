@@ -22,7 +22,7 @@ CONFIG = Path("/etc/sync-lite")
 ENV_FILE = CONFIG / "sync-lite.env"
 UNIT = Path("/etc/systemd/system") / SERVICE
 BACKUPS = Path("/var/backups/sync-lite")
-VERSION = r"[0-9]+\.[0-9]+(?:\.[0-9]+)?"
+VERSION = r"[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-alpha\.(?:0|[1-9][0-9]*))?"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
 
 
@@ -51,8 +51,11 @@ def as_operator(operator, *args, **kwargs):
 
 
 def version_key(version):
-    values = tuple(int(part) for part in version.split("."))
-    return (values + (0,))[:3]
+    require(re.fullmatch(VERSION, version), "Invalid release version")
+    core, separator, alpha = version.partition("-alpha.")
+    values = tuple(int(part) for part in core.split("."))
+    # An omitted patch is zero; stable sorts above every alpha of that core.
+    return (values + (0,))[:3] + (not separator, int(alpha) if separator else 0)
 
 
 def installed_version(operator):
@@ -192,7 +195,7 @@ def fresh_install(candidate):
 
 def main(args):
     if not args or args == ["--help"]:
-        print("Usage: sudo /usr/local/sbin/sync-lite-admin {install|update} vMAJOR.MINOR[.PATCH]")
+        print("Usage: sudo /usr/local/sbin/sync-lite-admin {install|update} vMAJOR.MINOR[.PATCH][-alpha.N]")
         print("Fresh install listens only on 127.0.0.1:8295. Updates back up state before replacing the binary.")
         return
     require(len(args) == 2 and args[0] in {"install", "update"} and len(args[1]) <= 24

@@ -86,6 +86,25 @@ def describe_release(release):
     print(f"{'Draft' if release['draft'] else 'Published'}: {release['html_url']}")
 
 
+def check_channel(release, tag, prerelease):
+    if not release or release["tag_name"] != tag or release["prerelease"] != prerelease:
+        raise ValueError(f"Unexpected GitHub release tag or prerelease status for {tag}")
+
+
+def publish_draft(tag, prerelease):
+    stable_id = api("/releases/latest")["id"] if prerelease else None
+    flags = ("--prerelease", "--latest=false") if prerelease else ("--latest",)
+    command("gh", "release", "edit", tag, "--repo", REPO, "--draft=false", *flags)
+    latest = api("/releases/latest")
+    if prerelease and (latest["id"] != stable_id or latest["tag_name"] == tag):
+        raise ValueError("Latest stable release changed during prerelease publication")
+    published = api(f"/releases/tags/{tag}") if prerelease else latest
+    check_channel(published, tag, prerelease)
+    if published["draft"]:
+        raise ValueError("Release is still a draft")
+    return published
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -98,11 +117,13 @@ def main():
     preflight()
     revision, version = artifacts.clean_revision(), artifacts.version()
     tag = "v" + version
+    prerelease = "-alpha." in version
     tag_ref = "refs/tags/" + tag
     if mode == "check":
         print(f"Release target: {REPO} master at {revision}; tag {tag}")
         release = find_release(tag)
         if release:
+            check_channel(release, tag, prerelease)
             describe_release(release)
         else:
             print("No existing GitHub release for this tag")
@@ -131,6 +152,8 @@ def main():
     if paths["SHA256SUMS.downloads"].read_text() != downloads:
         raise ValueError("Download checksums do not match the fixed public asset set")
     release = find_release(tag)
+    if release is not None:
+        check_channel(release, tag, prerelease)
     if mode == "draft":
         if release is None:
             notes = command("git", "show", f"{revision}:sync-lite/RELEASE_NOTES_{version}.md")
@@ -138,24 +161,22 @@ def main():
                 path = Path(temporary) / "notes.md"
                 path.write_text(notes + "\n")
                 command("gh", "release", "create", tag, "--repo", REPO, "--verify-tag", "--draft",
+                        *(("--prerelease", "--latest=false") if prerelease else ()),
                         "--title", f"sync-lite {version}", "--notes-file", str(path))
             release = find_release(tag)
-        if not release or not release["draft"]:
+        check_channel(release, tag, prerelease)
+        if not release["draft"]:
             raise ValueError("An unpublished draft is required for asset upload")
         missing = check_assets(release["assets"], expected, complete=False)
         if missing:
             command("gh", "release", "upload", tag, "--repo", REPO, *(str(paths[name]) for name in sorted(missing)))
             release = find_release(tag)
 
-    if not release or release["prerelease"]:
-        raise ValueError("Expected a GitHub release for this tag")
+    check_channel(release, tag, prerelease)
     check_assets(release["assets"], expected, complete=True)
     if mode == "publish" and release["draft"]:
         verify_refs(tag_ref, revision)
-        command("gh", "release", "edit", tag, "--repo", REPO, "--draft=false", "--latest")
-        release = api("/releases/latest")
-        if release["draft"] or release["tag_name"] != tag:
-            raise ValueError("Release did not become the latest public release")
+        release = publish_draft(tag, prerelease)
         verify_refs(tag_ref, revision)
         check_assets(release["assets"], expected, complete=True)
     print(f"Verified {len(expected)} GitHub asset checksums")

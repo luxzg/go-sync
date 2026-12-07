@@ -2,12 +2,14 @@ package main
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,12 +27,19 @@ import (
 
 const (
 	payloadLimit10MB = 10 * 1024 * 1024
-	version          = "0.5"
+	version          = "0.6-alpha.1"
 )
 
 func main() {
 	showVersion := flag.Bool("version", false, "print version and build information, then exit")
+	hashPassword := flag.Bool("hash-admin-password", false, "read the admin password from stdin and print its salted hash")
 	flag.Parse()
+	if *hashPassword {
+		if err := writeAdminPasswordHash(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *showVersion {
 		fmt.Printf("sync-lite %s (sqlite: %s; %s/%s; %s)\n", version, sqliteBackend, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return
@@ -61,6 +70,10 @@ func runServer() error {
 		}
 	}
 
+	admin, err := loadChainAdmin(listenAddr, tlsCertFile != "")
+	if err != nil {
+		return err
+	}
 	db, err := NewSQLiteStore(sqlitePath)
 	if err != nil {
 		return fmt.Errorf("init sqlite store failed: %w", err)
@@ -71,12 +84,7 @@ func runServer() error {
 
 	c := cache.NewCache(NewMemoryRedis())
 
-	handler := commandHandler(c, db)
-	mux := http.NewServeMux()
-	mux.HandleFunc("/command/", handler)
-	mux.HandleFunc("/v2/command/", handler)
-
-	tracker := newHandlerTracker(mux)
+	tracker := newHandlerTracker(syncRoutes(newCommandHandler(c, db, admin != nil)))
 	srv := newHTTPServer(listenAddr, tracker)
 	if tlsCertFile != "" {
 		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{certificate}}
@@ -84,7 +92,22 @@ func runServer() error {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
-	serveErr := make(chan error, 1)
+	serveErr := make(chan error, 2)
+	var adminServer *http.Server
+	if admin != nil {
+		listener, err := net.Listen("tcp4", admin.addr)
+		if err != nil {
+			return errors.Join(fmt.Errorf("admin listen: %w", err), db.Close())
+		}
+		if err := db.initChainReview(context.Background()); err != nil {
+			return errors.Join(fmt.Errorf("init chain review: %w", err), listener.Close(), db.Close())
+		}
+		adminServer = newHTTPServer(admin.addr, tracker.track(admin.handler(db)))
+		adminServer.MaxHeaderBytes = 8192
+		adminServer.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
+		log.Printf("chain review enabled; admin listening on %s with HTTPS", admin.addr)
+		go func() { serveErr <- adminServer.ServeTLS(listener, "", "") }()
+	}
 	go func() {
 		if tlsCertFile != "" && tlsKeyFile != "" {
 			log.Printf("sync-lite listening on %s with HTTPS (sqlite: %s, cert: %s, key: %s)", listenAddr, sqlitePath, tlsCertFile, tlsKeyFile)
@@ -102,6 +125,10 @@ func runServer() error {
 		if errors.Is(serverErr, http.ErrServerClosed) {
 			serverErr = nil
 		}
+	}
+	if adminServer != nil {
+		tracker.beginShutdown()
+		serverErr = errors.Join(serverErr, adminServer.Close())
 	}
 	return errors.Join(serverErr, stopServer(srv, tracker, db, 10*time.Second, 5*time.Second))
 }
@@ -125,6 +152,17 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 }
 
 func commandHandler(c *cache.Cache, db *SQLiteStore) http.HandlerFunc {
+	return newCommandHandler(c, db, false)
+}
+
+func syncRoutes(command http.HandlerFunc) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/command/", command)
+	mux.HandleFunc("/v2/command/", command)
+	return mux
+}
+
+func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		clientID, err := auth.Authorize(r)
 		if err != nil || clientID == "" {
@@ -135,6 +173,15 @@ func commandHandler(c *cache.Cache, db *SQLiteStore) http.HandlerFunc {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
+		}
+		if review {
+			allowed, err := db.admitChain(r.Context(), clientID)
+			if err != nil || !allowed {
+				w.Header().Set("Retry-After", "60")
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "Sync temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		// Bound wire bytes independently from decoded bytes (including gzip).
 		reader := io.Reader(http.MaxBytesReader(w, r.Body, payloadLimit10MB))

@@ -69,14 +69,10 @@ operator validation remain distinct.
 
 ## P3: Optional Access Control And Coverage
 
-- Design optional chain admission control for public hosting. Proposed setup:
-  create a chain on a private LAN, identify its authenticated public chain ID,
-  then enable a server-side allowlist before exposing the service. Confirm which
-  identifier is safe and stable; never store the sync seed/password or encryption
-  keys as configuration. Define rejection, existing-chain behavior, reload, and
-  recovery before implementation. Preserve Brave auth/encryption and require no
-  client modification. Keep the feature opt-in with current behavior unchanged
-  by default. Test unknown-chain rejection and allowed-chain device joins.
+- Field-test [0.6-alpha.1 chain approval](RELEASE_NOTES_0.6-alpha.1.md) on the
+  trusted LAN: explicit 0.5 upgrade, unchanged default behavior, pending/retry,
+  admin approval, same-chain multi-device sync, independent chain denial,
+  revocation and restart. Wait for explicit operator acceptance before final 0.6.
 - Preferences were only partly tested across desktop and Android. Same-platform
   coverage and exact client/version combinations remain unrecorded.
 - If protocol coverage is extended, review forward parent references and unknown

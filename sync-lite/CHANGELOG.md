@@ -5,6 +5,14 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.6-alpha.1 - 2026-12-07 17:00 CET (Europe/Zagreb)
+
+- Add optional chain approval before any sync command and a separate, private
+  HTTPS admin listener. Existing services keep their normal behavior by default.
+- Add explicit alpha-tag support in staging, updates and GitHub release tooling.
+  See the [alpha guide](RELEASE_NOTES_0.6-alpha.1.md) before updating from 0.5.
+  No final 0.6 release or production browser test is implied.
+
 ## docs - 2026-12-05 18:21 CET (Europe/Zagreb)
 
 - Link to the install/update helper at the start of both deployment procedures.

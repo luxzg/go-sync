@@ -5,6 +5,11 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- Implemented the opt-in LAN-only chain review admin service and explicit
+  alpha version handling for the updater and release helpers. On-server and
+  real-browser acceptance remain open. No automatic enrollment, automatic
+  deployment or final 0.6 publication is part of the alpha workflow.
+
 - On 2026-12-05, the operator backed up and updated the live system from 0.3.1
   to 0.5 and confirmed the running process reported Go 1.27.4. The operator also
   observed tabs in history on mobile and desktop Brave; other categories were

@@ -368,8 +368,10 @@ mode it shows usage; it accepts no remote, file, version, or command overrides.
 version tag and pushes it with `master` atomically, without force. `draft`
 uploads the fixed public asset set and can resume missing uploads; mismatched
 assets are never overwritten. `verify` compares GitHub's SHA-256 digests with
-local bytes. Only `publish` makes the verified draft the latest public release.
-It rechecks the published tag and assets. None of these modes deploys the server.
+local bytes. Only `publish` makes the verified draft public. An explicit
+`-alpha.N` version is published as a prerelease with latest disabled; the
+helper checks that the stable latest release is unchanged. Never publish final
+0.6 without operator sign-off. None of these modes deploys the server.
 
 ## Optional VS Code Setup
 
@@ -398,8 +400,8 @@ Sanitized `.env.example` templates remain tracked.
 - Require the [data-safety checks](README.md#upgrading-safely) before binary or
   SQLite updates. Use synthetic prior-version fixtures, establish migration and
   rollback compatibility, and back up consistent real state before deployment.
-- The current version is `0.5`, with operator/browser validation pending;
-  the last field-tested release is `0.3.1`. Docs-only changes keep the version.
+- Stable 0.5 has limited operator browser validation. The 0.6 alpha series
+  awaits [LAN testing](RELEASE_NOTES_0.6-alpha.1.md). Docs-only changes keep the version.
   Prepend dated changelog entries with time and timezone. Review intended changes
   with `git diff --check` and `git status --short`. Standing user authorization
   covers committing and pushing completed authorized passes unless explicitly

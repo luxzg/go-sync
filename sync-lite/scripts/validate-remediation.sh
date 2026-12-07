@@ -22,7 +22,8 @@ if [[ ! -x "$GO" ]]; then
   exit 1
 fi
 run_upgrades() {
-  for baseline in 1c0d957 287bdec 07d147a da0c613 bdb9cf5; do
+  # Final entry is the peeled commit of the published v0.5 tag.
+  for baseline in 1c0d957 287bdec 07d147a da0c613 bdb9cf5 9a4257bcf8d7ede85e061fcebb5e2ec9e8d5de88; do
     SYNC_LITE_UPGRADE_BASELINE="$baseline" ./scripts/test-upgrade.sh
   done
 }

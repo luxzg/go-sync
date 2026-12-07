@@ -18,7 +18,8 @@ references are read-only guidance.
 - For storage/protocol, upgrade or release work, also read
   [LEGACY_TOKENS.md](LEGACY_TOKENS.md), [MANUAL_TESTING.md](MANUAL_TESTING.md),
   [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) and
-  [RELEASE_NOTES_0.5.md](RELEASE_NOTES_0.5.md). Follow the current authority map
+  [RELEASE_NOTES_0.5.md](RELEASE_NOTES_0.5.md) and
+  [alpha rollout instructions](RELEASE_NOTES_0.6-alpha.1.md). Follow the current authority map
   rather than reviving an older candidate-stage instruction.
 - Follow the installed skill's full `references/AGENT_RULES.md` and applicable
   `references/VALIDATION_AND_OPERATIONS.md` sections, subject to higher-priority
@@ -153,8 +154,9 @@ references are read-only guidance.
 - `scripts/run-with-env.sh` remains a development launcher. Check/upgrade/smoke
   helpers own their temporary synthetic state and processes. The upgrade helper
   archives an explicit source allowlist from `0.2` baseline `1c0d957`; it never
-  reads or restores a live database. No helper automates production backup or
-  installation. See DEVELOPMENT_SETUP for prerequisites and GO/tool overrides.
+  reads or restores a live database. The separately invoked operator helper
+  can install or back up and update the standard systemd layout. Never invoke
+  it against production for agent validation.
 - Run relevant safe checks during authorized implementation. Report agent-run
   automation, user-run local tests, remote device tests, and field use separately.
   Past passing tests and user reports do not prove complete protocol/security coverage.
@@ -190,10 +192,15 @@ references are read-only guidance.
   user approval. See [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). Keep the
   historical per-finding commits; do not rewrite or squash their evidence.
 
-- Current version is `0.5`, dated 2026-12-05. The operator confirmed it running
+- Stable version is `0.5`, dated 2026-12-05. The operator confirmed it running
   after a manual update and observed tabs in history on mobile and desktop.
   Other categories and an actual update via the operator helper remain to be
   field-tested. Documentation-only updates do not bump version.
+- The 0.6 series is prerelease-only until the operator explicitly approves
+  final release. Use increasing `0.6-alpha.N` tags; never mark an alpha latest.
+  Helpers installed for 0.5 need a one-time refresh to parse prerelease tags.
+  Keep review off by default. When on, require chain admission after upstream
+  authentication but before all sync commands, including both endpoint aliases.
 - Use `scripts/github-release.py` only for authorized GitHub publication, after
   a successful local package build and verify. Its fixed modes check the target,
   push the branch and tag, upload a draft, check remote asset digests, and publish.

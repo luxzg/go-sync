@@ -22,6 +22,15 @@ func newHandlerTracker(h http.Handler) *handlerTracker {
 }
 
 func (t *handlerTracker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	t.serve(t.handler, w, r)
+}
+
+// Separate listeners share drain accounting, but never share route tables.
+func (t *handlerTracker) track(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.serve(next, w, r) })
+}
+
+func (t *handlerTracker) serve(next http.Handler, w http.ResponseWriter, r *http.Request) {
 	t.mu.Lock()
 	if t.closing {
 		t.mu.Unlock()
@@ -38,7 +47,7 @@ func (t *handlerTracker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			close(t.drained)
 		}
 	}()
-	t.handler.ServeHTTP(w, r)
+	next.ServeHTTP(w, r)
 }
 
 func (t *handlerTracker) beginShutdown() {

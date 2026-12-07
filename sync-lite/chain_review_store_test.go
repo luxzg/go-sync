@@ -1,0 +1,236 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	reviewTestKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	reviewTestID  = "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+)
+
+func reviewTestInit(t *testing.T, s *SQLiteStore) {
+	t.Helper()
+	if err := s.initChainReview(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reviewTestAdmit(t *testing.T, s *SQLiteStore, key string, want bool) {
+	t.Helper()
+	got, err := s.admitChain(t.Context(), key)
+	if err != nil || got != want {
+		t.Fatalf("admit: got (%v, %v), want (%v, nil)", got, err, want)
+	}
+}
+
+func reviewTestList(t *testing.T, s *SQLiteStore) []chainRecord {
+	t.Helper()
+	got, err := s.listChains(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func reviewTestExec(t *testing.T, s *SQLiteStore, query string, args ...any) {
+	t.Helper()
+	if _, err := s.db.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChainReviewStoreOptInAndFailures(t *testing.T) {
+	ctx := t.Context()
+	s := sqliteTestOpen(t, ":memory:")
+	if allowed, err := s.admitChain(ctx, reviewTestKey); allowed || err == nil {
+		t.Fatalf("uninitialized admission: (%v, %v)", allowed, err)
+	}
+	if _, err := s.listChains(ctx); err == nil {
+		t.Fatal("listing initialized review implicitly")
+	}
+	if err := s.setChainApproval(ctx, reviewTestID, true); err == nil {
+		t.Fatal("approval initialized review implicitly")
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE tbl_name='chain_review'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("off mode schema: %d objects, err %v", n, err)
+	}
+	reviewTestInit(t, s)
+	for _, invalid := range []string{"", "00", strings.Repeat("x", 64), strings.Repeat("ab", 1024)} {
+		if ok, err := s.admitChain(ctx, invalid); ok || err == nil {
+			t.Errorf("accepted malformed public key")
+		}
+		if err := s.setChainApproval(ctx, invalid, true); err == nil {
+			t.Errorf("accepted malformed review ID")
+		}
+	}
+	if !errors.Is(s.setChainApproval(ctx, reviewTestID, true), sql.ErrNoRows) || len(reviewTestList(t, s)) != 0 {
+		t.Fatal("operator could approve an unseen chain")
+	}
+}
+
+func TestChainReviewStoreLifecycle(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "review.db")
+	s := sqliteTestOpen(t, path)
+	sqliteTestInsert(t, s, sqliteTestEntity(strings.ToUpper(reviewTestKey), "sentinel", 42))
+	before := sqliteTestChainSnapshot(t, s.db, strings.ToUpper(reviewTestKey))
+	reviewTestInit(t, s)
+	start := time.Now().Unix()
+	reviewTestAdmit(t, s, strings.ToUpper(reviewTestKey), false)
+	records := reviewTestList(t, s)
+	if len(records) != 1 || records[0].ID != reviewTestID || records[0].Status != "pending" ||
+		records[0].FirstSeen < start || records[0].FirstSeen > time.Now().Unix() {
+		t.Fatalf("unexpected first enrollment: %+v", records)
+	}
+
+	// Keep query_only on the same connection. Even a no-op UPDATE would fail.
+	s.db.SetMaxOpenConns(1)
+	for _, status := range []string{"pending", "approved", "revoked"} {
+		if status != "pending" {
+			if err := s.setChainApproval(ctx, reviewTestID, status == "approved"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reviewTestExec(t, s, `PRAGMA query_only=ON`)
+		reviewTestAdmit(t, s, reviewTestKey, status == "approved")
+		if ok, err := s.admitChain(ctx, strings.Repeat("12", 32)); ok || err == nil {
+			t.Fatalf("write failure did not fail closed: (%v, %v)", ok, err)
+		}
+		records[0].Status = status
+		if got := reviewTestList(t, s); !reflect.DeepEqual(got, records) {
+			t.Fatalf("retry changed review metadata: %+v", got)
+		}
+		reviewTestExec(t, s, `PRAGMA query_only=OFF`)
+	}
+	second := strings.Repeat("cd", 32)
+	reviewTestAdmit(t, s, second, false)
+	for _, rec := range reviewTestList(t, s) {
+		if rec.ID != reviewTestID {
+			if err := s.setChainApproval(ctx, rec.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	reviewTestAdmit(t, s, strings.Repeat("23", 32), false)
+	want := reviewTestList(t, s)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = sqliteTestOpen(t, path)
+	reviewTestInit(t, s)
+	if got := reviewTestList(t, s); len(got) != 3 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("reopen changed decisions: %+v", got)
+	}
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	reviewTestAdmit(t, s, second, true)
+	reviewTestAdmit(t, s, strings.Repeat("23", 32), false)
+	if got := sqliteTestChainSnapshot(t, s.db, strings.ToUpper(reviewTestKey)); !reflect.DeepEqual(got, before) {
+		t.Fatal("review changed upstream sync state")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if ok, err := s.admitChain(cancelled, second); ok || err == nil {
+		t.Fatal("cancelled lookup admitted approved chain")
+	}
+}
+
+func TestChainReviewStoreExpiryAndCapRace(t *testing.T) {
+	ctx := sqliteTestContext(t)
+	path := filepath.Join(t.TempDir(), "race.db")
+	a, b := sqliteTestOpen(t, path), sqliteTestOpen(t, path)
+	a.db.SetMaxOpenConns(2)
+	b.db.SetMaxOpenConns(2)
+	reviewTestInit(t, a)
+	for i := 0; i < 127; i++ {
+		reviewTestAdmit(t, a, fmt.Sprintf("%064x", i), false)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 16)
+	for i := 0; i < cap(results); i++ {
+		go func() {
+			<-start
+			store := []*SQLiteStore{a, b}[i%2]
+			ok, err := store.admitChain(ctx, fmt.Sprintf("%064x", 128+i))
+			if ok {
+				err = errors.New("unknown chain admitted")
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	for i := 0; i < cap(results); i++ {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	full := reviewTestList(t, a)
+	if len(full) != 128 {
+		t.Fatalf("pending after concurrent enrollment: %d, want 128", len(full))
+	}
+	reviewTestAdmit(t, a, reviewTestKey, false)
+	if got := reviewTestList(t, a); !reflect.DeepEqual(got, full) {
+		t.Fatal("overflow displaced existing pending chains")
+	}
+
+	for i, status := range []string{"approved", "revoked"} {
+		if err := a.setChainApproval(ctx, full[i].ID, status == "approved"); err != nil {
+			t.Fatal(err)
+		}
+		// Occupy each slot freed by an operator decision. Only expiry will
+		// make room for the next new pending identity.
+		reviewTestAdmit(t, a, fmt.Sprintf("%064x", 256+i), false)
+	}
+	for i := 0; i < 3; i++ {
+		reviewTestExec(t, a, `UPDATE chain_review SET first_seen = unixepoch() - 86400 WHERE id = ?`, full[i].ID)
+	}
+	if got := reviewTestList(t, b); len(got) != 129 {
+		t.Fatalf("after expiry: %d visible, want 129", len(got))
+	}
+	for _, approve := range []bool{false, true} {
+		if err := b.setChainApproval(ctx, full[2].ID, approve); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("expired operator decision: %v", err)
+		}
+	}
+	reviewTestAdmit(t, b, reviewTestKey, false)
+	if err := a.setChainApproval(ctx, reviewTestID, true); err != nil {
+		t.Fatalf("expired slot not reusable: %v", err)
+	}
+	remaining := reviewTestList(t, a)
+	if len(remaining) != 130 {
+		t.Fatalf("after enrollment: %d visible", len(remaining))
+	}
+	for i, want := range []string{"approved", "revoked"} {
+		var status string
+		if err := b.db.QueryRowContext(ctx, `SELECT status FROM chain_review WHERE id=?`, full[i].ID).Scan(&status); err != nil || status != want {
+			t.Fatalf("lost durable decision: %q, %v", status, err)
+		}
+	}
+	var n int
+	if err := a.db.QueryRowContext(ctx, `SELECT count(*) FROM chain_review WHERE id=?`, full[2].ID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("expired pending not retired: count %d, err %v", n, err)
+	}
+}
+
+func TestChainReviewStoreDecisionCapacity(t *testing.T) {
+	s := sqliteTestOpen(t, ":memory:")
+	reviewTestInit(t, s)
+	reviewTestExec(t, s, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
+		INSERT INTO chain_review SELECT printf('%064x', i), 'revoked', 1 FROM seq`, chainRecordLimit)
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	if got := reviewTestList(t, s); len(got) != chainRecordLimit {
+		t.Fatalf("decision capacity: %d rows", len(got))
+	}
+	if err := s.setChainApproval(t.Context(), reviewTestID, true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("new identity recorded over capacity: %v", err)
+	}
+}

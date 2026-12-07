@@ -3,13 +3,13 @@
 set -euo pipefail
 
 if [[ $# -eq 0 ]]; then
-  echo 'Usage: bash stage-release.sh vMAJOR.MINOR[.PATCH]'
+  echo 'Usage: bash stage-release.sh vMAJOR.MINOR[.PATCH][-alpha.N]'
   echo 'Downloads the static build for this Linux host into a new local directory.'
   exit 0
 fi
 
-if [[ $# -ne 1 || ! "$1" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-  echo 'Specify one release tag, such as v0.5.' >&2
+if [[ $# -ne 1 || ! "$1" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-alpha\.(0|[1-9][0-9]*))?$ ]]; then
+  echo 'Specify one release tag, such as v0.5 or v0.6-alpha.1.' >&2
   exit 2
 fi
 if [[ $EUID -eq 0 || $(uname -s) != Linux ]]; then

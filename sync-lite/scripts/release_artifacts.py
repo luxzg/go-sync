@@ -78,7 +78,8 @@ def clean_revision():
 
 def version():
     text = run(["git", "show", "HEAD:sync-lite/main.go"], cwd=ROOT)
-    match = re.search(r'^\s*version\s*=\s*"(\d+\.\d+(?:\.\d+)?)"\s*$', text, re.M)
+    pattern = r'[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-alpha\.(?:0|[1-9][0-9]*))?'
+    match = re.search(rf'^\s*version\s*=\s*"({pattern})"\s*$', text, re.M)
     if not match:
         raise ValueError("Cannot determine the service version")
     return match[1]
@@ -209,7 +210,7 @@ def verify(directory, revision, release):
                     raise ValueError("Unexpected non-file/duplicate archive member")
                 names.add(member.name)
             prefix = details["prefix"]
-            for name in ("sync-lite", "LICENSE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt", "BUILD-INFO.txt", "README.md", "deploy/sync-lite.env.example", "deploy/sync-lite.service.example"):
+            for name in ("sync-lite", "LICENSE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt", "BUILD-INFO.txt", "README.md", f"RELEASE_NOTES_{release}.md", "deploy/sync-lite.env.example", "deploy/sync-lite.service.example"):
                 if prefix + name not in names:
                     raise ValueError(f"Missing packaged file: {name}")
             with archive.extractfile(prefix + "sync-lite") as stream:
@@ -269,7 +270,8 @@ def build():
                        "Original upstream: https://github.com/brave/go-sync\n"
                        "See the accompanying source archive and LICENSE.\n").encode()
         for details in manifest["binaries"].values():
-            files = [(name, regular(source_lite / name).read_bytes(), 0o644) for name in DOCS]
+            docs = dict.fromkeys((*DOCS, f"RELEASE_NOTES_{release}.md"))
+            files = [(name, regular(source_lite / name).read_bytes(), 0o644) for name in docs]
             files += [(f"deploy/{name}", regular(source_lite / "deploy" / name).read_bytes(), 0o644)
                       for name in ("sync-lite.env.example", "sync-lite.service.example")]
             files += [

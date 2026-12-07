@@ -89,6 +89,43 @@ func TestUpgradeFixture(t *testing.T) {
 			}
 			t.Fatalf("synthetic snapshot length changed: got %d, expected %d", len(got), len(expected))
 		}
+		// In the cross-driver leg opt into review before reopening with the
+		// archived binary. Other legs continue to verify the default-off schema.
+		if filepath.Base(dir) == "cross-driver-clean" || filepath.Base(dir) == "cross-driver-wal" {
+			if stage != "old-version" {
+				review, ok := any(s).(interface {
+					initChainReview(context.Context) error
+					admitChain(context.Context, string) (bool, error)
+					setChainApproval(context.Context, string, bool) error
+				})
+				if !ok {
+					t.Fatal("candidate is missing review storage")
+				}
+				before := fixtureSnapshot(t, ctx, s.db, true)
+				if err := review.initChainReview(ctx); err != nil {
+					t.Fatal(err)
+				}
+				key := strings.Repeat("12", 32)
+				allowed, err := review.admitChain(ctx, key)
+				if err != nil || allowed != (stage == "mattn") {
+					t.Fatalf("unexpected cross-driver admission: allowed=%v err=%v", allowed, err)
+				}
+				var id string
+				if err := s.db.QueryRowContext(ctx, "SELECT id FROM chain_review").Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				if err := review.setChainApproval(ctx, id, true); err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(before, fixtureSnapshot(t, ctx, s.db, true)) {
+					t.Fatal("enabling review modified pre-existing sync objects or rows")
+				}
+			}
+			var approved int
+			if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM chain_review WHERE status='approved'").Scan(&approved); err != nil || approved != 1 {
+				t.Fatalf("approval lost on reopen: %d %v", approved, err)
+			}
+		}
 		stamp, version, dataType := int64(1000), int64(1), 32904
 		deleted, folder := false, false
 		entity := &datastore.SyncEntity{ClientID: "upgrade-writes", ID: stage,
@@ -135,6 +172,10 @@ func TestUpgradeFixture(t *testing.T) {
 }
 
 func upgradeSnapshot(t *testing.T, ctx context.Context, db *sql.DB) []byte {
+	return fixtureSnapshot(t, ctx, db, false)
+}
+
+func fixtureSnapshot(t *testing.T, ctx context.Context, db *sql.DB, skipReview bool) []byte {
 	t.Helper()
 	queries := []string{
 		// 0.4 adds only this clock table; retain byte-exact checks for every
@@ -143,6 +184,9 @@ func upgradeSnapshot(t *testing.T, ctx context.Context, db *sql.DB) []byte {
 		`SELECT * FROM sync_entities ORDER BY client_id, id`,
 		`SELECT * FROM unique_tags ORDER BY client_id, id`,
 		`SELECT * FROM client_item_counts ORDER BY client_id`,
+	}
+	if skipReview {
+		queries[0] = strings.Replace(queries[0], " ORDER BY", " AND name NOT IN ('chain_review','idx_chain_review_pending') ORDER BY", 1)
 	}
 	all := make([][][]any, 0, len(queries))
 	for _, query := range queries {

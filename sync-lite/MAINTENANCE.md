@@ -1,5 +1,17 @@
 # Maintenance Record
 
+## 2026-12-07: 0.6-alpha.1 chain approval
+
+The full checks passed on Go 1.27.4, including both SQLite race suites,
+HTTP/HTTPS smoke checks and offline prerelease updater tests. Govulncheck
+reported no reachable vulnerabilities for either driver. The clean/WAL
+upgrade matrix now includes the actual tagged 0.5 source; the cross-driver
+legs enable approval and confirm older binaries can still read the sync
+data. Older versions do not enforce approvals. No dependency or parent
+update was made. LAN deployment, browser retry timing, and an actual
+backup-first operator update remain field checks; see the
+[alpha guide](RELEASE_NOTES_0.6-alpha.1.md).
+
 ## 2026-12-05: sync-lite 0.5 Release Preparation
 
 Reviewed 23 new official Brave commits since `71f27af` and merged

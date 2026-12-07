@@ -16,7 +16,9 @@ WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sync-lite-upgrade.XXXXXXXX")"
 trap 'rm -rf -- "$WORK_DIR"' EXIT
 mkdir "$WORK_DIR/legacy"
 # Archive an explicit source allowlist; never copy runtime databases or config.
-git -C "$REPO_DIR" archive "$BASELINE" -- go.mod go.sum auth cache command datastore schema/protobuf sync-lite |
+git -C "$REPO_DIR" archive "$BASELINE" -- go.mod go.sum sync-lite/go.mod sync-lite/go.sum \
+  ':(glob)auth/*.go' ':(glob)cache/*.go' ':(glob)command/*.go' ':(glob)datastore/*.go' \
+  ':(glob)schema/protobuf/sync_pb/*.go' ':(glob)sync-lite/*.go' ':(exclude,glob)**/*_test.go' |
   tar -x -C "$WORK_DIR/legacy"
 cp "$LITE_DIR/upgrade_compatibility_test.go" "$WORK_DIR/legacy/sync-lite/"
 mkdir -p "$WORK_DIR/legacy/sync-lite/testdata"
@@ -48,7 +50,7 @@ for mode in clean wal; do
   )
   unset SYNC_LITE_UPGRADE_LEAVE_WAL
   if [[ "$mode" == wal && ! -s "$fixture_dir/fixture.db-wal" ]]; then
-    echo 'Expected committed v0.2 WAL data for the recovery test' >&2
+    echo "Expected committed $BASELINE WAL data for the recovery test" >&2
     exit 1
   fi
   backends=("$target")
