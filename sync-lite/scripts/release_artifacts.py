@@ -28,7 +28,9 @@ TARGETS = {
 DOCS = (
     "README.md", "DEVELOPMENT_SETUP.md", "MANUAL_TESTING.md", "CHANGELOG.md",
     "RELEASE_NOTES_0.5.md", "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
+    "RELEASE_NOTES_0.6-alpha.1.md", "RELEASE_NOTES_0.6-alpha.2.md", "RELEASE_NOTES_0.6-alpha.3.md",
     "AGENTS.md", "TODO.md", "FINISHED_TASKS.md", "MAINTENANCE.md",
+    "chain-review-admin.png",
 )
 LEGAL = re.compile(r"^(licen[cs]e|copying|notice|copyright|patents)([._-].*)?$", re.I)
 
@@ -217,7 +219,7 @@ def verify(directory, revision, release):
                     raise ValueError("Unexpected non-file/duplicate archive member")
                 names.add(member.name)
             prefix = details["prefix"]
-            for name in ("sync-lite", "LICENSE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt", "BUILD-INFO.txt", "README.md", f"RELEASE_NOTES_{release}.md", "deploy/sync-lite.env.example", "deploy/sync-lite.service.example"):
+            for name in ("sync-lite", "LICENSE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt", "BUILD-INFO.txt", "README.md", "chain-review-admin.png", f"RELEASE_NOTES_{release}.md", "deploy/sync-lite.env.example", "deploy/sync-lite.service.example"):
                 if prefix + name not in names:
                     raise ValueError(f"Missing packaged file: {name}")
             with archive.extractfile(prefix + "sync-lite") as stream:

@@ -5,6 +5,11 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- On 2026-12-07 the operator accepted the alpha.3 admin UI and authorized
+  promotion to stable 0.6 without behavior changes. Keep the redacted UI
+  screenshot and release history in the public docs; no final-binary
+  field deployment is implied.
+
 - On 2026-12-07 the operator updated from stable 0.5 to alpha.2 using the
   backup-first helper, observed desktop and Android history syncing before
   review, approved the existing chain in the LAN UI, and confirmed history

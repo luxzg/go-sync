@@ -2,11 +2,11 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Updated 2026-12-07 for testing `0.6-alpha.3`. This file contains remaining work; completed
+Updated 2026-12-07 for stable `0.6`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
-Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed `0.5`
-running after the December 5 backup and update, and tabs appearing in history
-on both Brave clients. Broader browser checks remain open.
+Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed history
+sync on alpha.2 and approved alpha.3 for stable release. Broader browser
+coverage remains optional.
 
 Priorities below are planning, not blanket implementation or deployment approval.
 The accepted unrepaired historical-token decision is complete, not an unfinished
@@ -69,10 +69,6 @@ operator validation remain distinct.
 
 ## P3: Optional Access Control And Coverage
 
-- The [alpha.3 admin refresh](RELEASE_NOTES_0.6-alpha.3.md) needs the operator's
-  UI check on the trusted LAN, using the existing approval. The alpha.2 sync
-  baseline was field-tested and is covered by automated regressions; no full
-  browser rerun is planned. Wait for explicit approval before final 0.6.
 - Preferences were only partly tested across desktop and Android. Same-platform
   coverage and exact client/version combinations remain unrecorded.
 - If protocol coverage is extended, review forward parent references and unknown

@@ -5,6 +5,13 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.6 - 2026-12-07 18:17 CET (Europe/Zagreb)
+
+- Promote the approved alpha.3 unchanged apart from the binary version.
+  Restore the full Linux release matrix from 0.5; only x86-64 is supported.
+- Add the redacted admin screenshot and stable install, upgrade, and optional
+  chain review instructions. See the [release notes](RELEASE_NOTES_0.6.md).
+
 ## 0.6-alpha.3 - 2026-12-07 18:02 CET (Europe/Zagreb)
 
 - Refresh the admin page with form sign-in and logout, a dark layout, and

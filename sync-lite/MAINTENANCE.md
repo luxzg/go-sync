@@ -1,5 +1,15 @@
 # Maintenance Record
 
+## 2026-12-07: stable 0.6 promotion
+
+The operator approved alpha.3 for stable release. The only Go source change
+from the tagged alpha.3 is the version string; dependencies, upstream source,
+and Go 1.27.4 are unchanged. Both SQLite race suites and the clean/WAL matrix
+passed, including 0.5 and all three alphas. The synthetic browser UI check
+passed and govulncheck reported no reachable vulnerabilities with either
+backend. Full-matrix packaging follows the 0.5 target list: native validation
+on x86-64, cross-builds only elsewhere. No stable field deployment is claimed.
+
 ## 2026-12-07: 0.6-alpha.3 admin refresh
 
 Go 1.27.4 and dependencies are unchanged. Both SQLite race suites, the

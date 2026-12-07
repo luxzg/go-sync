@@ -1,5 +1,7 @@
 # sync-lite 0.6-alpha.3: Admin UI refresh
 
+Historical notes: this version was promoted to [stable 0.6](RELEASE_NOTES_0.6.md).
+
 Linux x86-64 prerelease. **0.5 remains the latest stable release.**
 See the [changelog](https://github.com/luxzg/go-sync/blob/v0.6-alpha.3/sync-lite/CHANGELOG.md)
 for the history from 0.5 through alpha.1, alpha.2, and alpha.3.

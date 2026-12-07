@@ -27,7 +27,7 @@ import (
 
 const (
 	payloadLimit10MB = 10 * 1024 * 1024
-	version          = "0.6-alpha.3"
+	version          = "0.6"
 )
 
 func main() {

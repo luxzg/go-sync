@@ -9,7 +9,7 @@ if [[ $# -eq 0 ]]; then
 fi
 
 if [[ $# -ne 1 || ! "$1" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-alpha\.(0|[1-9][0-9]*))?$ ]]; then
-  echo 'Specify one release tag, such as v0.5 or v0.6-alpha.1.' >&2
+  echo 'Specify one release tag, such as v0.6.' >&2
   exit 2
 fi
 if [[ $EUID -eq 0 || $(uname -s) != Linux ]]; then

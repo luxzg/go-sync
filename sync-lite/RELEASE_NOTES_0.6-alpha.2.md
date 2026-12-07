@@ -1,5 +1,7 @@
 # sync-lite 0.6-alpha.2: Match a chain to its Brave Sync Username
 
+Historical notes: see [stable 0.6](RELEASE_NOTES_0.6.md) for current downloads.
+
 The admin page now shows the first eight and last eight characters of the
 Brave Sync Username instead of the SHA-256 fingerprint. Tap or click the
 info control for instructions. The operator verified the Username is visible

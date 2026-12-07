@@ -80,20 +80,16 @@ an integration boundary.
 
 ## Continuing Development
 
-### Development Continuation / Last Working Context - 2026-11-20
+### Development Continuation / Last Working Context - 2026-12-07
 
-**Last worked on:** On November 6, completed 0.4 sync ordering, identity/accounting,
-HTTP/shutdown and expiry fixes, plus regression/upgrade tests for both SQLite backends.
-This followed 0.3's optional mattn/MIPS build path; modernc remains preferred.
-**Where we stopped:** All 15 findings and approved local follow-ups were completed,
-merged/pushed to `master` (`da0c613`), with Linux x86-64 binaries/packages verified.
-As of December 5, 0.5 is published and running on the operator's server. Tabs
-appear in history on mobile and desktop; other categories were not checked.
-**Intended next steps:** Continue two-device checks with the existing database
-and chain. Try the operator helper's update path at the next release. MIPS
-build/runtime feedback is still pending.
-Historical tokens stay unrepaired by agreement; optional backlog work was not selected.
-See [manual checks](MANUAL_TESTING.md), [release evidence](AUDIT_REMEDIATION.md) and [TODO](TODO.md).
+**Last worked on:** Added opt-in LAN chain review, then refined matching,
+sign-in, logout, and activity display through alpha.3.
+**Where we stopped:** The operator updated to alpha.2, approved the existing
+chain, and checked history sync on two devices. The operator approved alpha.3
+for unchanged promotion to 0.6. Historical token limits remain accepted.
+**Intended next steps:** Use the backup-first update to 0.6 when ready; no full
+operator retest is planned. MIPS build/runtime feedback is still pending.
+See [release notes](RELEASE_NOTES_0.6.md), [manual checks](MANUAL_TESTING.md), and [TODO](TODO.md).
 
 Start a new pass by reading the current docs and checking Git state. Preserve
 unrelated changes, identify the requested mode/scope, and choose the bounded
@@ -161,7 +157,7 @@ Codex, Go generators, and development linters are not runtime requirements.
 
 Clone **this fork**, which includes both the reused upstream sources and
 `sync-lite/`. A clone of `brave/go-sync` alone does not include sync-lite.
-Use this fork's `master` for development or tag `v0.5` for the release source.
+Use this fork's `master` for development or tag `v0.6` for the release source.
 In a directory where you want the source checkout:
 
 ```bash
@@ -373,8 +369,8 @@ uploads the fixed public asset set and can resume missing uploads; mismatched
 assets are never overwritten. `verify` compares GitHub's SHA-256 digests with
 local bytes. Only `publish` makes the verified draft public. An explicit
 `-alpha.N` version is published as a prerelease with latest disabled; the
-helper checks that the stable latest release is unchanged. Never publish final
-0.6 without operator sign-off. None of these modes deploys the server.
+helper checks that the stable latest release is unchanged. Stable publication
+requires explicit approval. None of these modes deploys the server.
 
 ## Optional VS Code Setup
 
@@ -403,10 +399,9 @@ Sanitized `.env.example` templates remain tracked.
 - Require the [data-safety checks](README.md#upgrading-safely) before binary or
   SQLite updates. Use synthetic prior-version fixtures, establish migration and
   rollback compatibility, and back up consistent real state before deployment.
-- Stable 0.5 has limited operator browser validation. The operator approved
-  the existing chain and saw history sync on alpha.2. The
-  [alpha.3 UI](RELEASE_NOTES_0.6-alpha.3.md) awaits a LAN check. Docs-only
-  changes keep the version.
+- The operator approved the existing chain and saw history sync on alpha.2,
+  then approved alpha.3 for [stable 0.6](RELEASE_NOTES_0.6.md). The final
+  binary has no separate field check. Docs-only changes keep the version.
   Prepend dated changelog entries with time and timezone. Review intended changes
   with `git diff --check` and `git status --short`. Standing user authorization
   covers committing and pushing completed authorized passes unless explicitly

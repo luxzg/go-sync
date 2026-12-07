@@ -18,8 +18,7 @@ references are read-only guidance.
 - For storage/protocol, upgrade or release work, also read
   [LEGACY_TOKENS.md](LEGACY_TOKENS.md), [MANUAL_TESTING.md](MANUAL_TESTING.md),
   [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) and
-  [RELEASE_NOTES_0.5.md](RELEASE_NOTES_0.5.md) and
-  [alpha upgrade instructions](RELEASE_NOTES_0.6-alpha.3.md). Follow the current authority map
+  [RELEASE_NOTES_0.6.md](RELEASE_NOTES_0.6.md). Follow the current authority map
   rather than reviving an older candidate-stage instruction.
 - Follow the installed skill's full `references/AGENT_RULES.md` and applicable
   `references/VALIDATION_AND_OPERATIONS.md` sections, subject to higher-priority
@@ -193,15 +192,12 @@ references are read-only guidance.
   user approval. See [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). Keep the
   historical per-finding commits; do not rewrite or squash their evidence.
 
-- Stable version is `0.5`, dated 2026-12-05. The operator confirmed it running
-  after a manual update and observed tabs in history on mobile and desktop.
-  Other categories and an actual update via the operator helper remain to be
-  field-tested. Documentation-only updates do not bump version.
-- The 0.6 series is prerelease-only until the operator explicitly approves
-  final release. Use increasing `0.6-alpha.N` tags; never mark an alpha latest.
-  Build and publish only Linux x86-64 binaries for these prereleases. Keep
-  the full stable target matrix and previously published assets unchanged.
-  Helpers installed for 0.5 need a one-time refresh to parse prerelease tags.
+- Stable version is `0.6`, dated 2026-12-07. The operator tested the backup-first
+  0.5-to-alpha.2 update and history sync after approval, then approved the
+  alpha.3 admin UI and its unchanged promotion to stable. This is not a
+  separate 0.6 field deployment. Documentation-only updates do not bump version.
+- The 0.6 alphas used increasing `0.6-alpha.N` tags, x86-64-only packages,
+  and were never marked latest. Stable 0.6 restores the full 0.5 target matrix.
   Keep review off by default. When on, require chain admission after upstream
   authentication but before all sync commands, including both endpoint aliases.
 - Use `scripts/github-release.py` only for authorized GitHub publication, after
