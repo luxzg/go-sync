@@ -5,8 +5,12 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
-## 0.6.1 - 2026-12-13 13:24 CET (Europe/Zagreb)
+## 0.6.1 - 2026-12-13 13:30 CET (Europe/Zagreb)
 
+- Bound buffered sync requests and protobuf batch sizes. Page large downloads
+  by stored bytes without adding new splits inside legacy timestamp ties.
+  Keep the initial Nigori record available to new clients.
+- Report review storage failures without including chain or request details.
 - Check destructive command payloads, reserved IDs and key lengths before
   upstream dispatch. Keep internal errors and clear-operation IDs private.
 - Preserve chain identity across key spelling changes, continue full multi-type

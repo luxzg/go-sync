@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -53,9 +54,13 @@ func main() {
 	log.Print("sync-lite stopped cleanly")
 }
 
-func runServer() error {
+func configureCommandLogging() {
 	// The parent logs raw chain identifiers at Info during clear.
 	zlog.Logger = zlog.Logger.Level(zerolog.WarnLevel)
+}
+
+func runServer() error {
+	configureCommandLogging()
 	log.Printf("sync-lite %s (sqlite backend: %s)", version, sqliteBackend)
 	command.LoadHighDeviceLimitClientIDsFromEnv()
 	listenAddr := getenvDefault("LISTEN_ADDR", ":8295")
@@ -167,6 +172,7 @@ func syncRoutes(command http.HandlerFunc) *http.ServeMux {
 }
 
 func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.HandlerFunc {
+	var lastAdmissionError atomic.Int64
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !validTokenDimensions(r.Header.Get("Authorization")) {
 			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
@@ -182,8 +188,32 @@ func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.Handle
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		// Share admission across aliases. Bound both waiters and simultaneous
+		// buffering without holding the command gate over network I/O.
+		select {
+		case db.requests <- struct{}{}:
+			defer func() { <-db.requests }()
+		default:
+			syncBusy(w)
+			return
+		}
+		select {
+		case db.bufferSlots <- struct{}{}:
+			defer func() { <-db.bufferSlots }()
+		case <-r.Context().Done():
+			return
+		case <-time.After(5 * time.Second):
+			syncBusy(w)
+			return
+		}
 		if review {
 			allowed, err := db.admitChain(r.Context(), clientID)
+			if err != nil && r.Context().Err() == nil {
+				now, previous := time.Now().Unix(), lastAdmissionError.Load()
+				if now-previous >= 60 && lastAdmissionError.CompareAndSwap(previous, now) {
+					log.Print("chain review storage unavailable; sync admission paused for affected requests")
+				}
+			}
 			if err != nil || !allowed {
 				w.Header().Set("Retry-After", "60")
 				w.Header().Set("Cache-Control", "no-store")
@@ -215,7 +245,7 @@ func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.Handle
 		}
 
 		pb := &sync_pb.ClientToServerMessage{}
-		if err := proto.Unmarshal(msg, pb); err != nil {
+		if !withinCommandLimits(msg) || proto.Unmarshal(msg, pb) != nil {
 			http.Error(w, "Invalid command payload", http.StatusBadRequest)
 			return
 		}
@@ -240,4 +270,10 @@ func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.Handle
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(out)
 	}
+}
+
+func syncBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "Sync temporarily unavailable", http.StatusServiceUnavailable)
 }

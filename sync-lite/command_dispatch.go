@@ -25,6 +25,7 @@ func dispatchCommand(ctx context.Context, c *cache.Cache, db *SQLiteStore, pb *s
 	}
 	rsp := &sync_pb.ClientToServerResponse{}
 	store := &commandStore{SQLiteStore: db, requestContext: ctx, admissionPending: pb.GetMessageContents() == sync_pb.ClientToServerMessage_GET_UPDATES && pb.GetGetUpdates().GetGetUpdatesOrigin() == sync_pb.SyncEnums_NEW_CLIENT}
+	store.page.needNigori = store.admissionPending
 	err = command.HandleClientToServerMessage(ctx, c, pb, rsp, store, chain)
 	if err == nil && rsp.GetErrorCode() == sync_pb.SyncEnums_SUCCESS && rsp.GetUpdates != nil {
 		continueFullPage(pb.GetUpdates, rsp.GetUpdates)

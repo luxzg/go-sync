@@ -27,6 +27,8 @@ type SQLiteStore struct {
 	db          *sql.DB
 	conflicts   *conflictDiagnostics
 	commandGate chan struct{}
+	requests    chan struct{}
+	bufferSlots chan struct{}
 }
 
 func NewSQLiteStore(path string) (*SQLiteStore, error) {
@@ -54,8 +56,11 @@ func NewSQLiteStore(path string) (*SQLiteStore, error) {
 		// the store lifetime, rather than silently opening independent databases.
 		db.SetMaxOpenConns(1)
 		db.SetMaxIdleConns(1)
+	} else {
+		db.SetMaxOpenConns(8)
 	}
-	store := &SQLiteStore{db: db, commandGate: make(chan struct{}, 1)}
+	store := &SQLiteStore{db: db, commandGate: make(chan struct{}, 1),
+		requests: make(chan struct{}, 32), bufferSlots: make(chan struct{}, 8)}
 	if os.Getenv("SYNC_LOG_CONFLICTS") == "1" {
 		store.conflicts = &conflictDiagnostics{logger: log.Default(), last: make(map[conflictLogKey]time.Time)}
 	}
@@ -344,6 +349,10 @@ func (s *SQLiteStore) updateSyncEntity(ctx context.Context, entity *datastore.Sy
 }
 
 func (s *SQLiteStore) GetUpdatesForType(ctx context.Context, dataType int, clientToken int64, fetchFolders bool, clientID string, maxSize int) (bool, []datastore.SyncEntity, error) {
+	return s.getUpdatesForType(ctx, dataType, clientToken, fetchFolders, clientID, maxSize, nil)
+}
+
+func (s *SQLiteStore) getUpdatesForType(ctx context.Context, dataType int, clientToken int64, fetchFolders bool, clientID string, maxSize int, budget *updateBudget) (bool, []datastore.SyncEntity, error) {
 	if dataType == datastore.HistoryTypeID || dataType == datastore.HistoryDeleteDirectiveTypeID {
 		if err := s.retireExpired(ctx, clientID, nil, nil); err != nil {
 			return false, nil, err
@@ -382,9 +391,18 @@ func (s *SQLiteStore) GetUpdatesForType(ctx context.Context, dataType int, clien
 
 	entities := make([]datastore.SyncEntity, 0, limit)
 	for rows.Next() {
+		if len(entities) >= maxSize {
+			return true, entities, nil
+		}
 		entity, err := scanEntity(rows)
 		if err != nil {
 			return false, nil, err
+		}
+		// Never introduce a new split inside an existing timestamp tie:
+		// the next request can only ask for strictly later timestamps.
+		tied := len(entities) > 0 && *entities[len(entities)-1].Mtime == *entity.Mtime
+		if budget != nil && !budget.take(&entity, dataType == 47745 && clientToken == 0, tied) {
+			return true, entities, nil
 		}
 		entities = append(entities, entity)
 	}
@@ -392,11 +410,7 @@ func (s *SQLiteStore) GetUpdatesForType(ctx context.Context, dataType int, clien
 		return false, nil, err
 	}
 
-	hasChangesRemaining := len(entities) > maxSize
-	if hasChangesRemaining {
-		entities = entities[:maxSize]
-	}
-	return hasChangesRemaining, entities, nil
+	return false, entities, nil
 }
 
 func (s *SQLiteStore) HasServerDefinedUniqueTag(ctx context.Context, clientID string, tag string) (bool, error) {

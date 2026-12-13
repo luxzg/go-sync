@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/brave/go-sync/schema/protobuf/sync_pb"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 )
 
 func boundaryRequest(h http.Handler, path, token string, body []byte) *httptest.ResponseRecorder {
@@ -20,6 +23,12 @@ func boundaryRequest(h http.Handler, path, token string, body []byte) *httptest.
 }
 
 func TestRemediationClearRequiresUnambiguousIntent(t *testing.T) {
+	previous := zlog.Logger
+	defer func() { zlog.Logger = previous }()
+	var logs bytes.Buffer
+	zlog.Logger = zerolog.New(&logs)
+	configureCommandLogging()
+	zlog.Warn().Msg("warning-sentinel")
 	for _, path := range []string{"/command/", "/v2/command/"} {
 		t.Run(path, func(t *testing.T) {
 			h, closeStore := newTestHandler(t)
@@ -53,6 +62,9 @@ func TestRemediationClearRequiresUnambiguousIntent(t *testing.T) {
 				t.Fatal("valid clear did not disable", err)
 			}
 			sqliteTestRowCount(t, h.db.db, "sync_entities", chain, 1)
+			if strings.Contains(logs.String(), chain) || !strings.Contains(logs.String(), "warning-sentinel") {
+				t.Fatal("command logger privacy or warning delivery failed")
+			}
 		})
 	}
 }

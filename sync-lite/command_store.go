@@ -9,6 +9,7 @@ import (
 // contract. Keep initial tombstone and resurrection deltas local to this commit.
 type commandStore struct {
 	*SQLiteStore
+	page              updateBudget
 	normalAdjustment  int
 	historyAdjustment int
 	requestContext    context.Context
@@ -43,7 +44,7 @@ func (s *commandStore) GetUpdatesForType(ctx context.Context, d int, token int64
 			return s.deviceAdmissionSample(s.context(ctx), chain)
 		}
 	}
-	return s.SQLiteStore.GetUpdatesForType(s.context(ctx), d, token, folders, chain, size)
+	return s.SQLiteStore.getUpdatesForType(s.context(ctx), d, token, folders, chain, size, &s.page)
 }
 func (s *commandStore) HasServerDefinedUniqueTag(ctx context.Context, chain, tag string) (bool, error) {
 	return s.SQLiteStore.HasServerDefinedUniqueTag(s.context(ctx), chain, tag)
