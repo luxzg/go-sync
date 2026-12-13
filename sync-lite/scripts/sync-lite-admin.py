@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Install or update a standard Debian/Ubuntu sync-lite deployment."""
 
+from contextlib import closing, contextmanager
 import fcntl
 import hashlib
 import os
@@ -9,6 +10,8 @@ import platform
 import pwd
 import re
 import shutil
+import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -21,6 +24,9 @@ STATE = Path("/var/lib/sync-lite")
 CONFIG = Path("/etc/sync-lite")
 ENV_FILE = CONFIG / "sync-lite.env"
 UNIT = Path("/etc/systemd/system") / SERVICE
+RUNTIME_UNITS = Path("/run/systemd/system")
+# Pin the reviewed deploy/sync-lite.service.example independently of release checksums.
+UNIT_SHA256 = "46338ee27a83b135c8525e15be6a44a0a9ec3114a3f367495f15ce764003c640"
 BACKUPS = Path("/var/backups/sync-lite")
 VERSION = r"[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-alpha\.(?:0|[1-9][0-9]*))?"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
@@ -154,6 +160,106 @@ def install_binary(candidate):
         os.replace(replacement, BIN)
 
 
+def check_guard(guard):
+    require(property_value("LoadState") == "loaded" and property_value("DropInPaths") == str(guard)
+            and property_value("NeedDaemonReload") == "no",
+            "systemd did not retain the maintenance guard; check the unit before proceeding")
+
+
+@contextmanager
+def maintenance_guard():
+    # A runtime mask cannot override a unit in /etc. A runtime drop-in can.
+    # Tie the condition to this open descriptor, not to the existence of the
+    # file on disk: an interrupted updater must not leave a lasting start ban.
+    secure_root_path(RUNTIME_UNITS)
+    directory = RUNTIME_UNITS / (SERVICE + ".d")
+    guard = directory / "sync-lite-admin.conf"
+    created = False
+    try:
+        if not directory.exists():
+            directory.mkdir(mode=0o755)
+            created = True
+        secure_root_path(directory)
+        with guard.open("x", encoding="ascii") as stream:
+            try:
+                marker = Path(f"/proc/{os.getpid()}/fd/{stream.fileno()}")
+                require(marker.samefile(guard), "Cannot establish the maintenance marker")
+                stream.write(f"[Unit]\nConditionPathExists=!{marker}\n")
+                stream.flush()
+                run("systemctl", "daemon-reload", timeout=60)
+                check_guard(guard)
+                yield guard
+            finally:
+                require(os.path.samestat(guard.lstat(), os.fstat(stream.fileno())),
+                        "Maintenance drop-in changed; inspect it manually")
+                guard.unlink()
+                run("systemctl", "daemon-reload", timeout=60)
+                require(property_value("DropInPaths") == "", "Check systemd drop-ins before starting")
+    finally:
+        if created:
+            directory.rmdir()
+
+
+def check_stopped(guard):
+    check_guard(guard)
+    require(property_value("ActiveState") == "inactive" and property_value("MainPID") == "0",
+            "Service is not stopped; do not use this backup")
+
+
+def backup_digests(state, config, binary):
+    require(not state.is_symlink() and not config.is_symlink(), "Unexpected backup directory link")
+    files = {"database": state / "sync-lite.db", "environment": config / "sync-lite.env", "binary": binary}
+    for suffix in ("-wal", "-shm", "-journal"):
+        path = state / ("sync-lite.db" + suffix)
+        if os.path.lexists(path):
+            files[suffix] = path
+    result = {}
+    deadline = time.monotonic() + 300
+    for label, path in files.items():
+        digest = hashlib.sha256()
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "Expected regular backup files")
+            for block in iter(lambda: stream.read(1024**2), b""):
+                require(time.monotonic() < deadline, "Backup verification timed out")
+                digest.update(block)
+        result[label] = digest.digest()
+    return result
+
+
+def verify_sqlite(backup):
+    # Rebuild the WAL index in scratch space, never open the original or the
+    # retained backup in SQLite. An immutable connection could ignore the WAL.
+    state = backup / "state"
+    # WAL page 1 can mask a truncated or damaged main file during quick_check.
+    # This updater only accepts initialized sync-lite databases.
+    with (state / "sync-lite.db").open("rb") as primary:
+        header = primary.read(100)
+        size = os.fstat(primary.fileno()).st_size
+        page = int.from_bytes(header[16:18], "big")
+        if page == 1:
+            page = 65536
+        require(header.startswith(b"SQLite format 3\0") and 512 <= page <= 65536
+                and page & (page - 1) == 0 and size % page == 0,
+                "Invalid SQLite main file; do not use this backup")
+    with tempfile.TemporaryDirectory(prefix=".check-", dir=backup) as scratch:
+        db = Path(scratch) / "sync-lite.db"
+        for suffix in ("", "-wal", "-journal"):
+            source = state / (db.name + suffix)
+            if not suffix or source.exists():
+                shutil.copyfile(source, db.with_name(source.name))
+        try:
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+                deadline = time.monotonic() + 300
+                conn.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10000)
+                conn.execute("PRAGMA trusted_schema=OFF")
+                table = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_entities'"
+                require(conn.execute("PRAGMA quick_check(1)").fetchone() == ("ok",)
+                        and conn.execute(table).fetchone() == (1,),
+                        "Backup failed SQLite validation; do not use this backup")
+        except sqlite3.Error:
+            raise ValueError("Cannot verify SQLite backup; do not use this backup") from None
+
+
 def backup_and_update(candidate, version):
     check_update_layout()
     secure_root_path(BACKUPS.parent)
@@ -161,24 +267,41 @@ def backup_and_update(candidate, version):
     secure_root_path(BACKUPS)
     require(not BACKUPS.stat().st_mode & 0o077, "Backup directory must be private to root")
     sizes = run("du", "-sb", "--", str(STATE), str(CONFIG), str(BIN), timeout=120).splitlines()
-    require(shutil.disk_usage(BACKUPS).free > sum(int(line.split()[0]) for line in sizes) + 32 * 1024**2,
+    # Allow for a disposable database verification copy in addition to the backup.
+    state_bytes, config_bytes, binary_bytes = (int(line.split()[0]) for line in sizes)
+    require(shutil.disk_usage(BACKUPS).free > 2 * state_bytes + config_bytes + binary_bytes + 32 * 1024**2,
             "Not enough free space for the backup")
     backup = Path(tempfile.mkdtemp(prefix=f"pre-{version}.", dir=BACKUPS))
+    incomplete = backup / "INCOMPLETE"
+    incomplete.touch(exist_ok=False)
     print(f"Backup directory: {backup}", flush=True)
-    run("systemctl", "stop", SERVICE, timeout=60)
-    require(property_value("ActiveState") == "inactive" and property_value("MainPID") == "0",
-            "Service did not stop; no database copy was attempted")
-    for source, name in ((STATE, "state"), (CONFIG, "config"), (BIN, "sync-lite-previous")):
-        run("cp", "-a", "--", str(source), str(backup / name), timeout=300)
-    run("sync", "-f", str(backup), timeout=300)
-    print("Backup complete", flush=True)
-    install_binary(candidate)
+    with maintenance_guard() as guard:
+        run("systemctl", "stop", SERVICE, timeout=60)
+        check_stopped(guard)
+        before = backup_digests(STATE, CONFIG, BIN)
+        for source, name in ((STATE, "state"), (CONFIG, "config"), (BIN, "sync-lite-previous")):
+            check_stopped(guard)
+            run("cp", "-a", "--", str(source), str(backup / name), timeout=300)
+        check_stopped(guard)
+        require(backup_digests(backup / "state", backup / "config", backup / "sync-lite-previous") == before,
+                "Incomplete or different backup contents; do not use this backup")
+        verify_sqlite(backup)
+        run("sync", "-f", str(backup), timeout=300)
+        require(backup_digests(STATE, CONFIG, BIN) == before, "Source changed; do not use this backup")
+        check_stopped(guard)
+        incomplete.unlink()
+        print("Backup complete", flush=True)
+        install_binary(candidate)
     run("systemctl", "start", SERVICE, timeout=60)
     return backup
 
 
 def fresh_install(candidate):
     check_fresh_install()
+    with candidate.with_name("sync-lite.service.example").open("rb") as source:
+        unit_bytes = source.read(8192)
+    require(hashlib.sha256(unit_bytes).hexdigest() == UNIT_SHA256,
+            "Unrecognized systemd unit; review the release and operator helper")
     run("useradd", "--system", "--user-group", "--home-dir", str(STATE), "--no-create-home",
         "--shell", "/usr/sbin/nologin", "sync-lite")
     run("install", "-d", "-m", "0700", "-o", "sync-lite", "-g", "sync-lite", str(STATE))
@@ -187,10 +310,16 @@ def fresh_install(candidate):
         config.write("LISTEN_ADDR=127.0.0.1:8295\nSQLITE_PATH=/var/lib/sync-lite/sync-lite.db\n")
     install_binary(candidate)
     with UNIT.open("xb") as unit:
-        unit.write(candidate.with_name("sync-lite.service.example").read_bytes())
+        unit.write(unit_bytes)
     UNIT.chmod(0o644)
     run("systemctl", "daemon-reload", timeout=60)
     run("systemctl", "enable", "--now", SERVICE, timeout=60)
+
+
+def interrupt_update(signum, frame):
+    if signum == signal.SIGALRM:
+        raise TimeoutError("Update exceeded the 30-minute maintenance limit")
+    raise InterruptedError("Update interrupted")
 
 
 def main(args):
@@ -228,7 +357,15 @@ def main(args):
             temporary.chmod(0o755)
             candidate = stage(operator, temporary, version)
             if mode == "update":
-                backup_and_update(candidate, version)
+                # Bound the whole maintenance phase as well as individual commands.
+                # Allow termination to unwind the guard, without automatic recovery.
+                for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
+                    signal.signal(sig, interrupt_update)
+                signal.alarm(30 * 60)
+                try:
+                    backup_and_update(candidate, version)
+                finally:
+                    signal.alarm(0)
             else:
                 fresh_install(candidate)
         pid = running_pid()

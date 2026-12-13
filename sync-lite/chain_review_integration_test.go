@@ -64,7 +64,9 @@ func TestChainReviewProtocolLifecycle(t *testing.T) {
 	}
 	id := rows[0].ID
 	commit := mustMarshal(t, makeCommitMessage([]*sync_pb.SyncEntity{makeCommitEntity("book", makeBookmarkSpecifics())}))
+	clear := mustMarshal(t, &sync_pb.ClientToServerMessage{Share: stringPtr(""), MessageContents: sync_pb.ClientToServerMessage_CLEAR_SERVER_DATA.Enum(), ClearServerData: &sync_pb.ClearServerDataMessage{}})
 	for _, endpoint := range []string{"/command/", "/v2/command/"} {
+		check(endpoint, owner, clear, 503)
 		check(endpoint, stranger, commit, 503)
 		check(endpoint, stranger, body, 503)
 	}
@@ -90,12 +92,87 @@ func TestChainReviewProtocolLifecycle(t *testing.T) {
 	check("/v2/command/", owner, body, 200)
 	check("/command/", stranger, body, 503)
 	change(store, id, "revoke")
+	for _, endpoint := range []string{"/command/", "/v2/command/"} {
+		check(endpoint, owner, clear, 503)
+	}
+	change(store, id, "approve")
+	if got := protocolGetUpdates(t, routes, owner, sync_pb.SyncEnums_PERIODIC, testBookmarkTypeID); len(got.Entries) < 2 {
+		t.Fatal("blocked clear lost data")
+	}
+	change(store, id, "revoke")
 	check("/command/", owner, commit, 503)
 	check("/v2/command/", owner, body, 503)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	check("/command/", owner, body, 503)
+}
+
+func reviewTestDecisionForm(t *testing.T, page, id string) url.Values {
+	t.Helper()
+	fields := regexp.MustCompile(`name="id" value="` + regexp.QuoteMeta(id) + `"[^>]*>\s*<input[^>]*name="generation" value="([a-f0-9]{32})"[^>]*>\s*<input[^>]*name="csrf" value="([a-f0-9]{64})"`).FindStringSubmatch(page)
+	if len(fields) != 3 {
+		t.Fatal("missing generation-bound decision form")
+	}
+	return url.Values{"id": {id}, "generation": {fields[1]}, "csrf": {fields[2]}}
+}
+
+func TestChainAdminStaleDecisionForms(t *testing.T) {
+	s := sqliteTestOpen(t, ":memory:")
+	reviewTestInit(t, s)
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	a := testChainAdmin(t)
+	h := a.handler(s)
+	cookie := reviewTestLogin(t, a, h)
+	request := func(method string, form url.Values) *httptest.ResponseRecorder {
+		r := reviewTestRequest(a, method, form.Encode())
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	open := func() url.Values {
+		t.Helper()
+		w := request("GET", nil)
+		if w.Code != http.StatusOK {
+			t.Fatal("review page failed", w.Code)
+		}
+		return reviewTestDecisionForm(t, w.Body.String(), reviewTestID)
+	}
+	post := func(form url.Values, action string, want int) {
+		t.Helper()
+		before := reviewTestList(t, s)[0]
+		form.Set("action", action)
+		w := request("POST", form)
+		if w.Code != want {
+			t.Fatalf("%s: got %d, want %d", action, w.Code, want)
+		}
+		if want == http.StatusConflict {
+			if reviewTestList(t, s)[0] != before || !strings.Contains(w.Body.String(), "Reload") {
+				t.Fatal("obsolete decision changed policy or lacked recovery instructions")
+			}
+		}
+	}
+
+	expired := open()
+	reviewTestExec(t, s, `UPDATE chain_review SET first_seen = unixepoch() - ?`, chainPendingTTL)
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	post(expired, "approve", http.StatusConflict)
+	pending := open()
+	post(open(), "approve", http.StatusSeeOther)
+	post(pending, "revoke", http.StatusConflict)
+
+	approved := open()
+	reviewTestAdmit(t, s, reviewTestKey, true)
+	if reviewTestList(t, s)[0].LastSeen == 0 {
+		t.Fatal("expected a last-seen update")
+	}
+	post(approved, "revoke", http.StatusSeeOther)
+	restore := open()
+	post(open(), "approve", http.StatusSeeOther)
+	post(open(), "revoke", http.StatusSeeOther)
+	post(restore, "approve", http.StatusConflict)
+	reviewTestAdmit(t, s, reviewTestKey, false)
 }
 
 // Exercise the HTML decision flow with a disposable login and synthetic LAN peer.
@@ -131,11 +208,12 @@ func reviewTestOperator(t *testing.T) func(*SQLiteStore, string, string) {
 			return w
 		}
 		page := request(http.MethodGet, nil)
-		field := regexp.MustCompile(`name="id" value="` + regexp.QuoteMeta(id) + `"[^>]*>\s*<input[^>]*name="csrf" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
-		if page.Code != 200 || len(field) != 2 {
-			t.Fatal("missing decision form", page.Code)
+		if page.Code != 200 {
+			t.Fatal("review page failed", page.Code)
 		}
-		r := request(http.MethodPost, url.Values{"id": {id}, "csrf": {field[1]}, "action": {action}})
+		form := reviewTestDecisionForm(t, page.Body.String(), id)
+		form.Set("action", action)
+		r := request(http.MethodPost, form)
 		if r.Code != http.StatusSeeOther {
 			t.Fatalf("decision failed: %d", r.Code)
 		}

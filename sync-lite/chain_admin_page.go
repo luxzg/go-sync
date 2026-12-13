@@ -128,6 +128,8 @@ details strong { color: var(--text); overflow-wrap: anywhere; }
 code { overflow-wrap: anywhere; }
 .identity code { display: block; margin-top: .15rem; }
 .note { margin-top: .15rem; }
+.capacity { font-size: .875rem; font-variant-numeric: tabular-nums; }
+.reload { display: inline-block; margin-top: 1rem; color: var(--accent); }
 .warning { color: var(--danger); }
 .dates {
   display: flex;
@@ -182,13 +184,28 @@ var chainLoginPage = template.Must(template.New("login").Parse(chainAdminHead + 
 {{define "title"}}Sign in to chain review{{end}}
 `))
 
+var chainReviewErrorPage = template.Must(template.New("review-error").Parse(chainAdminHead + `
+<body class="login-view">
+  <main class="panel login-panel">
+    <header>
+      <h1>Chain review</h1>
+      <p role="alert">{{.}}</p>
+    </header>
+    <a class="reload" href="/">Reload the chain list</a>
+  </main>
+</body>
+</html>
+{{define "title"}}Chain review{{end}}
+`))
+
 type chainReviewRows struct {
 	Rows  []chainRecord
 	Token func(string) string
 }
 
 var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMap{
-	"utc": func(s int64) time.Time { return time.Unix(s, 0).UTC() },
+	"decisionPurpose": decisionPurpose,
+	"utc":             func(s int64) time.Time { return time.Unix(s, 0).UTC() },
 	"rows": func(records []chainRecord, token func(string) string) chainReviewRows {
 		return chainReviewRows{Rows: records, Token: token}
 	},
@@ -214,7 +231,16 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
     </details>
 
     <section class="panel group" aria-labelledby="pending-title">
-      <header><h2 id="pending-title">Pending</h2><p>Requests stay pending for 48 hours.</p></header>
+      <header>
+        <h2 id="pending-title">Pending</h2>
+        <p>Requests stay pending for 48 hours.</p>
+        <p class="capacity">Pending: {{len .Pending}} of {{.PendingLimit}} &middot; Total: {{.Total}} of {{.RecordLimit}} chains, including revocations.</p>
+        {{if ge .Total .RecordLimit}}
+        <p class="warning" role="alert">Total capacity reached. New chains cannot be listed. Approving or rejecting a request does not free a slot.</p>
+        {{else if ge (len .Pending) .PendingLimit}}
+        <p class="warning" role="alert">Pending capacity reached. New chains cannot be listed until you review a request or one expires.</p>
+        {{end}}
+      </header>
       {{if .Pending}}{{template "rows" (rows .Pending .Token)}}
       {{else}}<p class="empty">No pending chains.</p>{{end}}
     </section>
@@ -224,13 +250,17 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
       {{else}}<p class="empty">No approved chains.</p>{{end}}
     </section>
     <section class="panel group" aria-labelledby="revoked-title">
-      <header><h2 id="revoked-title">Revoked</h2></header>
+      <header>
+        <h2 id="revoked-title">Revoked</h2>
+        {{if .HiddenRevoked}}<p>Hidden by this filter: {{.HiddenRevoked}}. These chains remain blocked.</p>{{end}}
+      </header>
       <form class="filter" action="/" method="get">
         <label for="review-window">Show revocations from</label>
         <select id="review-window" name="window">
           <option value="week"{{if eq .Window "week"}} selected{{end}}>Past week</option>
           <option value="month"{{if eq .Window "month"}} selected{{end}}>Past month</option>
           <option value="year"{{if eq .Window "year"}} selected{{end}}>Past year</option>
+          <option value="all"{{if eq .Window "all"}} selected{{end}}>All dates</option>
         </select>
         <button type="submit">Apply</button>
       </form>
@@ -273,7 +303,8 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
     {{if or $canApprove $canRevoke}}
     <form class="actions" action="/" method="post">
       <input type="hidden" name="id" value="{{.ID}}">
-      <input type="hidden" name="csrf" value="{{call $.Token .ID}}">
+      <input type="hidden" name="generation" value="{{.Generation}}">
+      <input type="hidden" name="csrf" value="{{call $.Token (decisionPurpose .ID .Generation)}}">
       {{if $canApprove}}<button class="primary" type="submit" name="action" value="approve">{{if eq .Status "revoked"}}Restore access{{else}}Approve chain{{end}}</button>{{end}}
       {{if $canRevoke}}<button class="danger" type="submit" name="action" value="revoke">{{if eq .Status "pending"}}Reject chain{{else}}Revoke access{{end}}</button>{{end}}
     </form>

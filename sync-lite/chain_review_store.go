@@ -21,6 +21,7 @@ const (
 
 type chainRecord struct {
 	ID           string
+	Generation   string
 	Status       string
 	FirstSeen    int64
 	LastSeen     int64 // Unix seconds; zero if unknown.
@@ -47,6 +48,11 @@ func (s *SQLiteStore) initChainReview(ctx context.Context) error {
 		{"username_hint", `username_hint TEXT CHECK (length(username_hint) = 16 AND username_hint NOT GLOB '*[^0-9A-F]*')`},
 		{"last_seen", `last_seen INTEGER`},
 		{"revoked_at", `revoked_at INTEGER`},
+		// Existing decisions and inserts by older binaries start at generation
+		// zero without rewriting the rows. Forms are bound to both ID and
+		// generation. Rotate only on enrollment or a change of policy.
+		{"decision_generation", `decision_generation TEXT NOT NULL DEFAULT '00000000000000000000000000000000'
+			CHECK (length(decision_generation) = 32 AND decision_generation NOT GLOB '*[^0-9a-f]*')`},
 	} {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('chain_review') WHERE name = ?)`, column.name).Scan(&exists); err != nil {
@@ -117,8 +123,10 @@ func (s *SQLiteStore) admitChain(ctx context.Context, clientID string) (bool, er
 		WHERE status = 'pending' AND first_seen <= unixepoch() - ?`, chainPendingTTL); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO chain_review(id, status, first_seen, username_hint)
-		SELECT ?, 'pending', unixepoch(), ?
+	// A fresh generation distinguishes retries after expiry even if the ID,
+	// status and wall-clock timestamp all match an earlier enrollment.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chain_review(id, status, first_seen, username_hint, decision_generation)
+		SELECT ?, 'pending', unixepoch(), ?, lower(hex(randomblob(16)))
 		WHERE (SELECT count(*) FROM chain_review WHERE status = 'pending') < ?
 		AND (SELECT count(*) FROM chain_review) < ?
 		ON CONFLICT(id) DO NOTHING`, id, hint, chainPendingLimit, chainRecordLimit); err != nil {
@@ -128,7 +136,7 @@ func (s *SQLiteStore) admitChain(ctx context.Context, clientID string) (bool, er
 }
 
 func (s *SQLiteStore) listChains(ctx context.Context) ([]chainRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, status, first_seen, coalesce(username_hint, ''),
+	rows, err := s.db.QueryContext(ctx, `SELECT id, decision_generation, status, first_seen, coalesce(username_hint, ''),
 		count(*) OVER (PARTITION BY username_hint) > 1, coalesce(last_seen, 0), coalesce(revoked_at, 0)
 		FROM chain_review
 		WHERE status <> 'pending' OR first_seen > unixepoch() - ?
@@ -144,7 +152,7 @@ func (s *SQLiteStore) listChains(ctx context.Context) ([]chainRecord, error) {
 		}
 		var rec chainRecord
 		var hint string
-		if err := rows.Scan(&rec.ID, &rec.Status, &rec.FirstSeen, &hint, &rec.Ambiguous, &rec.LastSeen, &rec.RevokedAt); err != nil {
+		if err := rows.Scan(&rec.ID, &rec.Generation, &rec.Status, &rec.FirstSeen, &hint, &rec.Ambiguous, &rec.LastSeen, &rec.RevokedAt); err != nil {
 			return nil, err
 		}
 		if len(hint) == 16 {
@@ -158,6 +166,8 @@ func (s *SQLiteStore) listChains(ctx context.Context) ([]chainRecord, error) {
 	return records, nil
 }
 
+// Preserve the direct store API used by the upgrade matrix. Admin forms must
+// instead pass the generation they displayed, never fetch a new one on POST.
 func (s *SQLiteStore) setChainApproval(ctx context.Context, id string, approve bool) error {
 	if len(id) != 2*sha256.Size {
 		return errors.New("invalid chain review ID")
@@ -166,18 +176,28 @@ func (s *SQLiteStore) setChainApproval(ctx context.Context, id string, approve b
 	if err != nil {
 		return errors.New("invalid chain review ID")
 	}
+	id = hex.EncodeToString(digest)
+	var generation string
+	if err := s.db.QueryRowContext(ctx, `SELECT decision_generation FROM chain_review WHERE id = ?`, id).Scan(&generation); err != nil {
+		return err
+	}
+	return s.compareAndSetChainApproval(ctx, id, generation, approve)
+}
+
+func (s *SQLiteStore) compareAndSetChainApproval(ctx context.Context, id, generation string, approve bool) error {
 	status := "revoked"
 	if approve {
 		status = "approved"
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE chain_review AS target SET status = ?,
+		decision_generation = CASE WHEN status = ? THEN decision_generation ELSE lower(hex(randomblob(16))) END,
 		revoked_at = CASE WHEN ? THEN NULL WHEN status = 'revoked' THEN revoked_at ELSE unixepoch() END
-		WHERE id = ?
+		WHERE id = ? AND decision_generation = ?
 		AND (status <> 'pending' OR first_seen > unixepoch() - ?)
 		AND (NOT ? OR (username_hint IS NOT NULL AND NOT EXISTS (
 			SELECT 1 FROM chain_review AS other WHERE other.username_hint = target.username_hint
 			AND other.id <> target.id AND (other.status <> 'pending' OR other.first_seen > unixepoch() - ?)
-		)))`, status, approve, hex.EncodeToString(digest), chainPendingTTL, approve, chainPendingTTL)
+		)))`, status, status, approve, id, generation, chainPendingTTL, approve, chainPendingTTL)
 	if err != nil {
 		return err
 	}

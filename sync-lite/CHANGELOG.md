@@ -5,6 +5,17 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.6.1 - 2026-12-13 13:24 CET (Europe/Zagreb)
+
+- Check destructive command payloads, reserved IDs and key lengths before
+  upstream dispatch. Keep internal errors and clear-operation IDs private.
+- Preserve chain identity across key spelling changes, continue full multi-type
+  pages, and correct expired updates and initial tombstone accounting.
+- Reject stale admin decisions and show capacity and hidden revocations.
+  Review-enabled databases gain a decision generation column on startup.
+- Guard stopped backups, verify copied files and SQLite on a scratch copy,
+  and pin the fresh-install service template in the operator helper.
+
 ## 0.6 - 2026-12-07 18:17 CET (Europe/Zagreb)
 
 - Promote the approved alpha.3 unchanged apart from the binary version.

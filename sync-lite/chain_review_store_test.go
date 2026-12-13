@@ -224,6 +224,37 @@ func TestChainReviewStoreExpiryAndCapRace(t *testing.T) {
 	}
 }
 
+func TestChainReviewDecisionRace(t *testing.T) {
+	ctx := sqliteTestContext(t)
+	path := filepath.Join(t.TempDir(), "decisions.db")
+	a, b := sqliteTestOpen(t, path), sqliteTestOpen(t, path)
+	reviewTestInit(t, a)
+	reviewTestAdmit(t, a, reviewTestKey, false)
+	pending := reviewTestList(t, b)[0]
+	start := make(chan struct{})
+	approve, reject := make(chan error, 1), make(chan error, 1)
+	go func() {
+		<-start
+		approve <- a.compareAndSetChainApproval(ctx, pending.ID, pending.Generation, true)
+	}()
+	go func() {
+		<-start
+		reject <- b.compareAndSetChainApproval(ctx, pending.ID, pending.Generation, false)
+	}()
+	close(start)
+	approved, rejected := <-approve, <-reject
+	got := reviewTestList(t, a)[0]
+	switch {
+	case approved == nil && errors.Is(rejected, sql.ErrNoRows) && got.Status == "approved":
+	case rejected == nil && errors.Is(approved, sql.ErrNoRows) && got.Status == "revoked":
+	default:
+		t.Fatalf("expected a single winning decision: approve=%v, reject=%v, status=%s", approved, rejected, got.Status)
+	}
+	if got.Generation == pending.Generation {
+		t.Fatal("winning decision did not rotate the generation")
+	}
+}
+
 func TestChainReviewStoreDecisionCapacity(t *testing.T) {
 	s := sqliteTestOpen(t, ":memory:")
 	reviewTestInit(t, s)
@@ -287,10 +318,11 @@ func TestChainReviewStoreAlpha2Migration(t *testing.T) {
 		approved, revoked, reviewTestID, pendingSince)
 	reviewTestInit(t, s)
 	reviewTestInit(t, s) // Repeated startup must be idempotent.
+	initial := strings.Repeat("0", 32)
 	want := []chainRecord{
-		{ID: approved, Status: "approved", FirstSeen: 1},
-		{ID: revoked, Status: "revoked", FirstSeen: 2, UsernameHint: "AAAABBBB...CCCCDDDD"},
-		{ID: reviewTestID, Status: "pending", FirstSeen: pendingSince, UsernameHint: "00010203...1C1D1E1F"},
+		{ID: approved, Status: "approved", FirstSeen: 1, Generation: initial},
+		{ID: revoked, Status: "revoked", FirstSeen: 2, UsernameHint: "AAAABBBB...CCCCDDDD", Generation: initial},
+		{ID: reviewTestID, Status: "pending", FirstSeen: pendingSince, UsernameHint: "00010203...1C1D1E1F", Generation: initial},
 	}
 	if got := reviewTestList(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("migration changed alpha.2 records: %+v", got)
@@ -317,6 +349,10 @@ func TestChainReviewStoreAlpha2Migration(t *testing.T) {
 		t.Fatalf("expired chain did not re-enroll with a new first_seen: %+v", got)
 	}
 	want[2].FirstSeen = got[2].FirstSeen
+	if got[2].Generation == initial {
+		t.Fatal("re-enrollment reused the legacy generation")
+	}
+	want[2].Generation = got[2].Generation
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("re-enrollment changed other metadata: %+v", got)
 	}

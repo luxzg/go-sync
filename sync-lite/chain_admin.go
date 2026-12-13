@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -188,20 +189,22 @@ func (l *adminAttempts) success(peer netip.Addr, window time.Time) {
 
 type chainAdminStore interface {
 	listChains(context.Context) ([]chainRecord, error)
-	setChainApproval(context.Context, string, bool) error
+	compareAndSetChainApproval(context.Context, string, string, bool) error
 }
 
 func (a *chainAdmin) handler(store *SQLiteStore) http.Handler { return a.reviewHandler(store) }
 
 type chainReviewView struct {
 	Pending, Approved, Revoked, Undated []chainRecord
+	Total, HiddenRevoked                int
+	PendingLimit, RecordLimit           int
 	Window                              string
 	Token                               func(string) string
 }
 
 func reviewView(rows []chainRecord, window string, now time.Time) chainReviewView {
 	days := map[string]int{"week": 7, "month": 30, "year": 365}[window]
-	view := chainReviewView{Window: window}
+	view := chainReviewView{Window: window, Total: len(rows), PendingLimit: chainPendingLimit, RecordLimit: chainRecordLimit}
 	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour).Unix()
 	for _, row := range rows {
 		switch row.Status {
@@ -212,8 +215,10 @@ func reviewView(rows []chainRecord, window string, now time.Time) chainReviewVie
 		case "revoked":
 			if row.RevokedAt == 0 {
 				view.Undated = append(view.Undated, row)
-			} else if row.RevokedAt >= cutoff {
+			} else if window == "all" || row.RevokedAt >= cutoff {
 				view.Revoked = append(view.Revoked, row)
+			} else {
+				view.HiddenRevoked++
 			}
 		}
 	}
@@ -281,7 +286,7 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 		if r.URL.RawQuery != "" {
 			values := r.URL.Query()
 			if len(values) != 1 || len(values["window"]) != 1 ||
-				(values.Get("window") != "week" && values.Get("window") != "month" && values.Get("window") != "year") {
+				(values.Get("window") != "week" && values.Get("window") != "month" && values.Get("window") != "year" && values.Get("window") != "all") {
 				http.Error(w, "Invalid review window", http.StatusBadRequest)
 				return
 			}
@@ -289,7 +294,7 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 		}
 		rows, err := store.listChains(r.Context())
 		if err != nil {
-			http.Error(w, "Cannot list chains", http.StatusInternalServerError)
+			showReviewError(w, http.StatusInternalServerError, "Cannot load chains. Check the service and database availability.")
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -297,6 +302,12 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 		view.Token = func(purpose string) string { return a.formToken(session, purpose) }
 		_ = chainReviewPage.Execute(w, view)
 	})
+}
+
+func showReviewError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_ = chainReviewErrorPage.Execute(w, message)
 }
 
 func showAdminLogin(w http.ResponseWriter, status int, message string) {
@@ -409,6 +420,10 @@ func (a *chainAdmin) formToken(session, purpose string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func decisionPurpose(id, generation string) string {
+	return id + ":" + generation
+}
+
 func readAdminForm(w http.ResponseWriter, r *http.Request, maxBytes int64) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/x-www-form-urlencoded" {
@@ -433,18 +448,24 @@ func (a *chainAdmin) changeApproval(w http.ResponseWriter, r *http.Request, stor
 		return
 	}
 	f := r.PostForm
-	id, action := f.Get("id"), f.Get("action")
-	if len(f) != 3 || len(f["id"]) != 1 || len(f["action"]) != 1 || len(f["csrf"]) != 1 ||
+	id, generation, action := f.Get("id"), f.Get("generation"), f.Get("action")
+	if len(f) != 4 || len(f["id"]) != 1 || len(f["action"]) != 1 || len(f["csrf"]) != 1 ||
+		len(f["generation"]) != 1 || len(generation) != 32 || strings.Trim(generation, "0123456789abcdef") != "" ||
 		len(id) != sha256.Size*2 || strings.Trim(id, "0123456789abcdef") != "" || (action != "approve" && action != "revoke") {
 		http.Error(w, "Invalid decision", http.StatusBadRequest)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(f.Get("csrf")), []byte(a.formToken(session, id))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(f.Get("csrf")), []byte(a.formToken(session, decisionPurpose(id, generation)))) != 1 {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	if err := store.setChainApproval(r.Context(), id, action == "approve"); err != nil {
-		http.Error(w, "Cannot change approval", http.StatusInternalServerError)
+	err := store.compareAndSetChainApproval(r.Context(), id, generation, action == "approve")
+	if errors.Is(err, sql.ErrNoRows) {
+		showReviewError(w, http.StatusConflict, "This chain changed, expired or is no longer eligible. Your decision was not applied.")
+		return
+	}
+	if err != nil {
+		showReviewError(w, http.StatusInternalServerError, "Cannot confirm this decision. Check the service and verify the current status before trying again.")
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)

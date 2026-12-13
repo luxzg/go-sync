@@ -157,7 +157,7 @@ func (s *SQLiteStore) InsertSyncEntity(ctx context.Context, entity *datastore.Sy
 		return false, err
 	}
 
-	if entity.ClientDefinedUniqueTag != nil && entity.DataType != nil && *entity.DataType != datastore.HistoryTypeID {
+	if (entity.Deleted == nil || !*entity.Deleted) && entity.ClientDefinedUniqueTag != nil && entity.DataType != nil && *entity.DataType != datastore.HistoryTypeID {
 		now := time.Now().UnixMilli()
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO unique_tags (client_id, id, mtime, ctime) VALUES (?, ?, ?, ?)`,
@@ -239,8 +239,9 @@ func (s *SQLiteStore) updateSyncEntity(ctx context.Context, entity *datastore.Sy
 	var storedType sql.NullInt64
 	var storedTag sql.NullString
 	err = tx.QueryRowContext(ctx,
-		`SELECT version, deleted, data_type, client_defined_unique_tag FROM sync_entities WHERE client_id = ? AND id = ?`,
-		entity.ClientID, entity.ID,
+		`SELECT version, deleted, data_type, client_defined_unique_tag FROM sync_entities WHERE client_id = ? AND id = ?
+		AND NOT (data_type IN (?,?) AND expiration_time > 0 AND expiration_time < ? AND expiration_time IS NOT NULL)`,
+		entity.ClientID, entity.ID, datastore.HistoryTypeID, datastore.HistoryDeleteDirectiveTypeID, time.Now().Unix(),
 	).Scan(&currentVersion, &oldDeletedRaw, &storedType, &storedTag)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -652,6 +653,9 @@ func (s *SQLiteStore) initRealCountsAndUpdateHistoryCounts(ctx context.Context, 
 }
 
 func insertSyncEntity(ctx context.Context, tx *sql.Tx, entity *datastore.SyncEntity) error {
+	if entity.ID == disabledChainID {
+		return errors.New("reserved entity identifier")
+	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO sync_entities (
 			client_id, id, parent_id, version, mtime, ctime,

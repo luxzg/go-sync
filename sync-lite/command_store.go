@@ -6,16 +6,16 @@ import (
 )
 
 // Request-owned bookkeeping bridges the unchanged upstream deleted-only return
-// contract. Never keep resurrection deltas on the shared store or in globals.
+// contract. Keep initial tombstone and resurrection deltas local to this commit.
 type commandStore struct {
 	*SQLiteStore
-	normalResurrections  int
-	historyResurrections int
-	requestContext       context.Context
-	admissionPending     bool
-	clearComplete        bool
-	clearedChain         string
-	clearedMetadata      []datastore.SyncEntity
+	normalAdjustment  int
+	historyAdjustment int
+	requestContext    context.Context
+	admissionPending  bool
+	clearComplete     bool
+	clearedChain      string
+	clearedMetadata   []datastore.SyncEntity
 }
 
 func (s *commandStore) context(fallback context.Context) context.Context {
@@ -26,7 +26,12 @@ func (s *commandStore) context(fallback context.Context) context.Context {
 }
 
 func (s *commandStore) InsertSyncEntity(ctx context.Context, e *datastore.SyncEntity) (bool, error) {
-	return s.SQLiteStore.InsertSyncEntity(s.context(ctx), e)
+	conflict, err := s.SQLiteStore.InsertSyncEntity(s.context(ctx), e)
+	if !conflict && err == nil && e.Deleted != nil && *e.Deleted {
+		// The parent counts every successful insert as live.
+		s.adjustCount(e, -1)
+	}
+	return conflict, err
 }
 func (s *commandStore) InsertSyncEntitiesWithServerTags(ctx context.Context, e []*datastore.SyncEntity) error {
 	return s.SQLiteStore.InsertSyncEntitiesWithServerTags(s.context(ctx), e)
@@ -78,16 +83,20 @@ func (s *commandStore) HasItem(ctx context.Context, chain, id string) (bool, err
 
 func (s *commandStore) UpdateSyncEntity(ctx context.Context, e *datastore.SyncEntity, oldVersion int64) (bool, bool, error) {
 	return s.SQLiteStore.updateSyncEntity(s.context(ctx), e, oldVersion, func() {
-		if e.DataType != nil && (*e.DataType == datastore.HistoryTypeID || *e.DataType == datastore.HistoryDeleteDirectiveTypeID) {
-			s.historyResurrections++
-		} else {
-			s.normalResurrections++
-		}
+		s.adjustCount(e, 1)
 	})
 }
 
+func (s *commandStore) adjustCount(e *datastore.SyncEntity, delta int) {
+	if e.DataType != nil && (*e.DataType == datastore.HistoryTypeID || *e.DataType == datastore.HistoryDeleteDirectiveTypeID) {
+		s.historyAdjustment += delta
+	} else {
+		s.normalAdjustment += delta
+	}
+}
+
 func (s *commandStore) UpdateClientItemCount(ctx context.Context, counts *datastore.ClientItemCounts, normal, history int) error {
-	return s.SQLiteStore.UpdateClientItemCount(s.context(ctx), counts, normal+s.normalResurrections, history+s.historyResurrections)
+	return s.SQLiteStore.UpdateClientItemCount(s.context(ctx), counts, normal+s.normalAdjustment, history+s.historyAdjustment)
 }
 
 var _ datastore.Datastore = (*commandStore)(nil)

@@ -114,11 +114,11 @@ func TestChainAdminHashInput(t *testing.T) {
 }
 
 type reviewTestStore struct {
-	rows          []chainRecord
-	reads, writes int
-	id            string
-	approval      bool
-	err           error
+	rows           []chainRecord
+	reads, writes  int
+	id, generation string
+	approval       bool
+	err            error
 }
 
 func (s *reviewTestStore) listChains(context.Context) ([]chainRecord, error) {
@@ -126,9 +126,9 @@ func (s *reviewTestStore) listChains(context.Context) ([]chainRecord, error) {
 	return s.rows, s.err
 }
 
-func (s *reviewTestStore) setChainApproval(_ context.Context, id string, approve bool) error {
+func (s *reviewTestStore) compareAndSetChainApproval(_ context.Context, id, generation string, approve bool) error {
 	s.writes++
-	s.id, s.approval = id, approve
+	s.id, s.generation, s.approval = id, generation, approve
 	return s.err
 }
 
@@ -207,6 +207,7 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	a := testChainAdmin(t)
 	id := strings.Repeat("ab", 32)
 	s := &reviewTestStore{rows: []chainRecord{{ID: id, Status: "pending", FirstSeen: 1, UsernameHint: "12345678...90ABCDEF"}, {ID: strings.Repeat("c", 64), Status: "approved"}, {ID: strings.Repeat("d", 64), Status: "revoked", UsernameHint: "00000001...00000002"}}}
+	s.rows[0].Generation = strings.Repeat("ef", 16)
 	h := a.reviewHandler(s)
 	cookie := reviewTestLogin(t, a, h)
 	request := func(method, body string) *http.Request {
@@ -237,15 +238,12 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	if !strings.Contains(csp, "'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'") || strings.Contains(csp, "unsafe-inline") {
 		t.Fatal("stylesheet CSP mismatch")
 	}
-	token := regexp.MustCompile(`name="id" value="` + id + `"[^>]*>\s*<input[^>]*name="csrf" value="([a-f0-9]{64})"`).FindStringSubmatch(page)
-	if len(token) != 2 {
-		t.Fatal("missing CSRF token")
-	}
+	form := reviewTestDecisionForm(t, page, id)
 	for _, action := range []string{"approve", "revoke"} {
-		form := url.Values{"id": {id}, "csrf": {token[1]}, "action": {action}}
+		form.Set("action", action)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, request("POST", form.Encode()))
-		if w.Code != 303 || w.Header().Get("Location") != "/" || s.id != id || s.approval != (action == "approve") {
+		if w.Code != 303 || w.Header().Get("Location") != "/" || s.id != id || s.generation != s.rows[0].Generation || s.approval != (action == "approve") {
 			t.Fatal("decision failed", action, w.Code)
 		}
 	}
@@ -258,13 +256,20 @@ func TestChainAdminReviewFlow(t *testing.T) {
 	if w.Code != 500 || strings.Contains(w.Body.String(), s.err.Error()) {
 		t.Fatal("unsafe store error")
 	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, request("POST", form.Encode()))
+	if w.Code != 500 || strings.Contains(w.Body.String(), s.err.Error()) || !strings.Contains(w.Body.String(), "verify") {
+		t.Fatal("unsafe or unclear decision error")
+	}
 }
 
 func TestChainAdminInvalidForm(t *testing.T) {
 	a := testChainAdmin(t)
 	s := new(reviewTestStore)
 	id := strings.Repeat("b", 64)
-	form := url.Values{"id": {id}, "action": {"approve"}, "csrf": {a.formToken("test", id)}}.Encode()
+	generation := strings.Repeat("c", 32)
+	token := a.formToken("test", id+":"+generation)
+	form := url.Values{"id": {id}, "action": {"approve"}, "generation": {generation}, "csrf": {token}}.Encode()
 	for _, tc := range []struct {
 		name, body, media string
 		status            int
@@ -273,7 +278,11 @@ func TestChainAdminInvalidForm(t *testing.T) {
 		{"too large", strings.Repeat("x", 2049), "", 413}, {"duplicate", form + "&action=revoke", "", 400},
 		{"invalid ID", strings.Replace(form, id, "short", 1), "", 400}, {"invalid decision", strings.Replace(form, "approve", "delete", 1), "", 400},
 		{"other record", strings.Replace(form, id, strings.Repeat("a", 64), 1), "", 403},
-		{"wrong token", strings.Replace(form, a.formToken("test", id), "x", 1), "", 403},
+		{"missing generation", strings.Replace(form, "&generation="+generation, "", 1), "", 400},
+		{"duplicate generation", form + "&generation=" + generation, "", 400},
+		{"invalid generation", strings.Replace(form, generation, strings.Repeat("z", 32), 1), "", 400},
+		{"other generation", strings.Replace(form, generation, strings.Repeat("d", 32), 1), "", 403},
+		{"wrong token", strings.Replace(form, token, "x", 1), "", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -393,10 +402,64 @@ func TestChainAdminRevokedWindows(t *testing.T) {
 		// First-seen time must not affect the filter.
 		rows = append(rows, chainRecord{Status: "revoked", FirstSeen: 1, RevokedAt: now.Add(-time.Duration(age) * day).Unix()})
 	}
-	for window, count := range map[string]int{"week": 2, "month": 4, "year": 6} {
+	for window, count := range map[string]int{"week": 2, "month": 4, "year": 6, "all": 7} {
 		got := reviewView(rows, window, now)
-		if len(got.Revoked) != count || len(got.Pending) != 1 || len(got.Approved) != 1 || len(got.Undated) != 1 {
+		if len(got.Revoked) != count || got.HiddenRevoked != 7-count || len(got.Pending) != 1 || len(got.Approved) != 1 || len(got.Undated) != 1 {
 			t.Fatalf("unexpected %s view: %+v", window, got)
 		}
+	}
+}
+
+func TestChainAdminCapacityAndHiddenDecisions(t *testing.T) {
+	s := sqliteTestOpen(t, ":memory:")
+	reviewTestInit(t, s)
+	a := testChainAdmin(t)
+	h := a.handler(s)
+	cookie := reviewTestLogin(t, a, h)
+	page := func(window string) string {
+		t.Helper()
+		r := reviewTestRequest(a, "GET", "")
+		r.URL.RawQuery = window
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatal("list failed", w.Code)
+		}
+		return w.Body.String()
+	}
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	if err := s.setChainApproval(t.Context(), reviewTestID, false); err != nil {
+		t.Fatal(err)
+	}
+	reviewTestExec(t, s, `UPDATE chain_review SET revoked_at = 1`)
+	before := reviewTestList(t, s)[0]
+	normal := page("")
+	if !strings.Contains(normal, "Hidden by this filter: 1") || strings.Contains(normal, before.UsernameHint) ||
+		!strings.Contains(normal, "Total: 1 of 1024") || strings.Contains(normal, "capacity reached") {
+		t.Fatal("expected one hidden decision counted towards total capacity")
+	}
+	all := page("window=all")
+	if !strings.Contains(all, before.UsernameHint) || !strings.Contains(all, "Restore access") || strings.Contains(all, "Hidden by this filter") {
+		t.Fatal("all dates did not reveal the older revocation")
+	}
+	reviewTestAdmit(t, s, reviewTestKey, false)
+	if reviewTestList(t, s)[0] != before {
+		t.Fatal("filtering changed the stored decision")
+	}
+	reviewTestExec(t, s, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
+		INSERT INTO chain_review(id,status,first_seen) SELECT printf('%064x', i), 'pending', unixepoch() FROM seq`, chainPendingLimit)
+	if got := page(""); !strings.Contains(got, "Pending: 128 of 128") || !strings.Contains(got, "Pending capacity reached") {
+		t.Fatal("pending limit not indicated")
+	}
+	reviewTestExec(t, s, `UPDATE chain_review SET first_seen = 1 WHERE status = 'pending'`)
+	if got := page(""); !strings.Contains(got, "Pending: 0 of 128") || strings.Contains(got, "capacity reached") {
+		t.Fatal("expired pending rows counted towards capacity")
+	}
+	reviewTestExec(t, s, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
+		INSERT INTO chain_review(id,status,first_seen,revoked_at) SELECT printf('%064x', i+10000), 'revoked', 1, 1 FROM seq`, chainRecordLimit-1)
+	if got := page(""); !strings.Contains(got, "Total: 1024 of 1024") || !strings.Contains(got, "Total capacity reached") ||
+		!strings.Contains(got, "Hidden by this filter: 1024") {
+		t.Fatal("hidden revocations missing from capacity warning")
 	}
 }

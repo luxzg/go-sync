@@ -23,11 +23,13 @@ import (
 	"github.com/brave/go-sync/cache"
 	"github.com/brave/go-sync/command"
 	"github.com/brave/go-sync/schema/protobuf/sync_pb"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 )
 
 const (
 	payloadLimit10MB = 10 * 1024 * 1024
-	version          = "0.6"
+	version          = "0.6.1"
 )
 
 func main() {
@@ -52,6 +54,8 @@ func main() {
 }
 
 func runServer() error {
+	// The parent logs raw chain identifiers at Info during clear.
+	zlog.Logger = zlog.Logger.Level(zerolog.WarnLevel)
 	log.Printf("sync-lite %s (sqlite backend: %s)", version, sqliteBackend)
 	command.LoadHighDeviceLimitClientIDsFromEnv()
 	listenAddr := getenvDefault("LISTEN_ADDR", ":8295")
@@ -164,6 +168,10 @@ func syncRoutes(command http.HandlerFunc) *http.ServeMux {
 
 func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !validTokenDimensions(r.Header.Get("Authorization")) {
+			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+			return
+		}
 		clientID, err := auth.Authorize(r)
 		if err != nil || clientID == "" {
 			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
@@ -208,7 +216,7 @@ func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.Handle
 
 		pb := &sync_pb.ClientToServerMessage{}
 		if err := proto.Unmarshal(msg, pb); err != nil {
-			http.Error(w, "Unmarshal error", http.StatusInternalServerError)
+			http.Error(w, "Invalid command payload", http.StatusBadRequest)
 			return
 		}
 		if err := prepareCommand(pb); err != nil {
@@ -218,10 +226,11 @@ func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.Handle
 
 		pbRsp, err := dispatchCommand(r.Context(), c, db, pb, clientID)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Sync command failed", http.StatusInternalServerError)
 			return
 		}
 
+		sanitizeResponse(pbRsp)
 		out, err := proto.Marshal(pbRsp)
 		if err != nil {
 			http.Error(w, "Marshal Error", http.StatusInternalServerError)
