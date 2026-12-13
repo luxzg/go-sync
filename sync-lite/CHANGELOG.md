@@ -5,8 +5,10 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
-## 0.6.1 - 2026-12-13 13:30 CET (Europe/Zagreb)
+## 0.6.1 - 2026-12-13 13:38 CET (Europe/Zagreb)
 
+- Rebuild with Go 1.27.5 after standard-library advisories. See the
+  [release notes](RELEASE_NOTES_0.6.1.md) for the operator helper refresh.
 - Bound buffered sync requests and protobuf batch sizes. Page large downloads
   by stored bytes without adding new splits inside legacy timestamp ties.
   Keep the initial Nigori record available to new clients.

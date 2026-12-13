@@ -18,7 +18,7 @@ references are read-only guidance.
 - For storage/protocol, upgrade or release work, also read
   [LEGACY_TOKENS.md](LEGACY_TOKENS.md), [MANUAL_TESTING.md](MANUAL_TESTING.md),
   [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) and
-  [RELEASE_NOTES_0.6.md](RELEASE_NOTES_0.6.md). Follow the current authority map
+  [RELEASE_NOTES_0.6.1.md](RELEASE_NOTES_0.6.1.md). Follow the current authority map
   rather than reviving an older candidate-stage instruction.
 - Follow the installed skill's full `references/AGENT_RULES.md` and applicable
   `references/VALIDATION_AND_OPERATIONS.md` sections, subject to higher-priority
@@ -192,10 +192,10 @@ references are read-only guidance.
   user approval. See [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). Keep the
   historical per-finding commits; do not rewrite or squash their evidence.
 
-- Stable version is `0.6`, dated 2026-12-07. The operator tested the backup-first
-  0.5-to-alpha.2 update and history sync after approval, then approved the
-  alpha.3 admin UI and its unchanged promotion to stable. This is not a
-  separate 0.6 field deployment. Documentation-only updates do not bump version.
+- Version `0.6.1`, dated 2026-12-13, is the security and compatibility patch
+  for 0.6. The operator reported deploying 0.6, not 0.6.1. Preserve the local
+  clear payload guard, per-decision generation, backup validation, paging and
+  key spelling checks on upstream updates. Documentation-only updates do not bump version.
 - The 0.6 alphas used increasing `0.6-alpha.N` tags, x86-64-only packages,
   and were never marked latest. Stable 0.6 restores the full 0.5 target matrix.
   Keep review off by default. When on, require chain admission after upstream
@@ -209,14 +209,14 @@ references are read-only guidance.
   The approved fork-local merge is not a fresh upstream merge or a deployment.
 - `scripts/release-artifacts.sh` is the fixed build/verify/test entry point for
   Linux release archives, source, notices and integrity/build/runtime
-  reports. It requires clean committed source and installed Go 1.27.4 from
+  reports. It requires clean committed source and installed Go 1.27.5 from
   `~/sdk/`; inspect it before use. Final artifacts must match the final committed
   revision. Outputs stay ignored in `dist/`; do not force-add binaries. The helper
   never tags, publishes GitHub releases, deploys or reads live data. Both amd64
   archives receive synthetic smoke checks. Other architectures are experimental.
   Use static modernc by default and check optional mattn's runtime requirements.
-- The 1.27.4 helper pin preserves the release toolchain. Use the shared scanner
-  under `~/sdk/go-tools/go1.27.4/govulncheck` for this SDK. Review
+- The 1.27.5 helper pin preserves the release toolchain. Use the shared scanner
+  under `~/sdk/go-tools/go1.27.5/govulncheck` for this SDK. Review
   newer installed SDKs at the next code/maintenance pass,
   then deliberately update pins and rerun compatibility checks if adopted.
   Do not change the language minimum just to match a locally installed compiler.

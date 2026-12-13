@@ -1,5 +1,30 @@
 # Maintenance Record
 
+## 2026-12-13: 0.6.1 review and release checks
+
+The Go 1.27.4 scan reported [GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037),
+[GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038) and
+[GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052). A scanner call path
+does not establish that the specific operation is exposed. With approval,
+installed checksum-verified Go 1.27.5 beside the older SDK and built the
+shared govulncheck v1.10.0. Both backend scans then reported no vulnerabilities.
+No language minimum, driver version or upstream revision change. The existing
+zerolog dependency is now direct to suppress upstream clear-operation IDs.
+
+On Linux x86-64, formatting, ShellCheck, vet, module verification, no-CGO tests,
+both race suites, the invalid-CGO guard, 27 packaging/operator tests, synthetic
+supplemental checks, and the isolated browser UI check passed. HTTP/HTTPS,
+both routes, persistence and shutdown smoke passed on both drivers. The
+10-baseline matrix passed all 60 clean/WAL and native/cross-driver scenarios,
+including reopen with stable 0.6. Both current drivers reported SQLite 3.54.1.
+The review schema change is additive and only initialized when enabled.
+
+Updater tests used temporary SQLite fixtures and simulated systemd calls.
+They do not prove host-specific systemd behavior. No live chain, production
+database, service update or hardware test on other architectures was involved.
+These checks do not repair historical token omissions. See the
+[release notes](RELEASE_NOTES_0.6.1.md) and [open checks](TODO.md).
+
 ## 2026-12-07: stable 0.6 promotion
 
 The operator approved alpha.3 for stable release. The only Go source change

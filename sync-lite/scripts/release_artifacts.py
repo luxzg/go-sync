@@ -16,7 +16,7 @@ import tempfile
 
 LITE = Path(__file__).resolve().parent.parent
 ROOT = LITE.parent
-GO_VERSION = "go1.27.4"
+GO_VERSION = "go1.27.5"
 GO = Path.home() / "sdk" / GO_VERSION / "bin/go"
 TARGETS = {
     "modernc": ("amd64", False),
@@ -27,7 +27,7 @@ TARGETS = {
 }
 DOCS = (
     "README.md", "DEVELOPMENT_SETUP.md", "MANUAL_TESTING.md", "CHANGELOG.md",
-    "RELEASE_NOTES_0.5.md", "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
+    "RELEASE_NOTES_0.6.md", "RELEASE_NOTES_0.5.md", "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
     "RELEASE_NOTES_0.6-alpha.1.md", "RELEASE_NOTES_0.6-alpha.2.md", "RELEASE_NOTES_0.6-alpha.3.md",
     "AGENTS.md", "TODO.md", "FINISHED_TASKS.md", "MAINTENANCE.md",
     "chain-review-admin.png",

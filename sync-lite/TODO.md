@@ -2,7 +2,7 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Updated 2026-12-07 for stable `0.6`. This file contains remaining work; completed
+Updated 2026-12-13 for `0.6.1`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
 Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed history
 sync on alpha.2 and approved alpha.3 for stable release. Broader browser
@@ -16,6 +16,9 @@ operator validation remain distinct.
 
 ## P1: Validation And Repeatability
 
+- Validate the refreshed operator helper on a disposable Debian/Ubuntu
+  systemd host: fresh install, backup-first update from 0.6, attempted restart
+  during backup, and cleanup after interruption. Never use live state for this.
 - Extend the initial `0.5` tab/history check with the
   [two-device checklist](MANUAL_TESTING.md). Preserve the existing chain and
   check other categories, edits, deletion, and resumed sync after restart.
@@ -93,7 +96,7 @@ operator validation remain distinct.
 - Keep reports from other Chromium browser projects separate from Brave support
   claims. Client protocol/auth integration and custom UI/preference sync need
   their own tests and belong primarily to those browser projects.
-- For public-server access control, assess the existing chain-allowlist proposal
-  before mTLS/client-certificate features, especially Android provisioning.
+- Gather feedback on optional chain review before considering
+  mTLS/client-certificate features, especially Android provisioning.
   Do not treat a hidden hostname or Host-header restriction as authentication.
   [Public-access discussion](https://github.com/luxzg/go-sync/discussions/1#discussioncomment-17495429).

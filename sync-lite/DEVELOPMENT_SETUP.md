@@ -15,7 +15,7 @@ chapter is authoritative for the tested server layout and Brave base URLs.
 | [MANUAL_TESTING.md](MANUAL_TESTING.md) | Operator procedure and success criteria, not proof it has been run |
 | [MAINTENANCE.md](MAINTENANCE.md), [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) | Dated versions, findings, implementation and validation evidence |
 | [CHANGELOG.md](CHANGELOG.md), [FINISHED_TASKS.md](FINISHED_TASKS.md) | Timeline and completed/deferred decisions; older branch/status statements remain historical |
-| [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped release summaries; the 0.3 draft is historical, not current instructions or evidence of a posted reply; its upgrade link follows the current guide |
+| [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
 
 Later explicit decisions supersede older plans, not the historical record itself.
 The November master integration supersedes earlier candidate-branch instructions.
@@ -26,8 +26,8 @@ the service from an old prompt or treat an early proposed layout as implemented.
 
 ## Architecture And Decisions
 
-This is a Go HTTP/HTTPS adapter around Brave's existing sync engine, with no
-frontend. Parent auth, command, cache, datastore and generated protobuf packages
+This is a Go HTTP/HTTPS adapter around Brave's existing sync engine, with a
+separate optional server-rendered chain review UI. Parent auth, command, cache, datastore and generated protobuf packages
 are reused at build time through the local parent-module replacement. Keep the
 whole fork for source builds; a compiled binary does not load parent Go files
 at runtime. A rewrite or dependency-minimization fork of that logic was deferred
@@ -36,14 +36,15 @@ to avoid unnecessary protocol divergence for a few self-hosted devices.
 The normal request path is:
 
 1. Both endpoint aliases enter the lite HTTP boundary. Brave authentication
-   precedes command decoding; authenticated commands require POST.
+   precedes command decoding; authenticated commands require POST. Optional
+   chain review admits approved keys only, before reading the sync payload.
 2. Wire/decompressed size limits, complete gzip decoding and semantic checks
    protect the reused protobuf command preconditions.
 3. The shared cancellable command gate coordinates disabled-chain checks,
    upstream dispatch, interim accounting and cache publication. Upload reads
    happen before the gate; response socket writes happen after it.
 4. A request-owned datastore adapter preserves upstream contracts while binding
-   cancellation, resurrection accounting, atomic disable/clear and the bounded
+   cancellation, tombstone accounting, atomic disable/clear and the bounded
    NEW_CLIENT admission sample. The latter must follow upstream's 50/100 limits.
 5. SQLite persists chain-scoped entities and metadata; upstream produces the
    protobuf commit/download results. Commit remains per-entry, not atomic-batch.
@@ -54,10 +55,15 @@ The normal request path is:
 | `unique_tags` | Chain-scoped client/server tag reservations |
 | `client_item_counts` | Approximate normal/rolling History quota state; not a delivery ledger |
 | `sync_clocks` (added in 0.4) | Durable per-chain/type writer watermark, committed with entity changes |
+| `chain_review` (opt-in) | Pending, approved and revoked chains. Decisions compare the generation shown in the form against the current row. |
 
 The main incremental lookup follows `(client_id, data_type, mtime)`. Scalar
 progress markers select timestamps strictly greater than the client's marker,
-with an upstream 500-entry response budget. New timestamps are allocated while
+with an upstream 500-entry response budget. The lite adapter also limits page
+bytes and requests another poll when a full page leaves later types unvisited.
+It preserves existing key spellings without merging historical namespaces:
+an ambiguous nonexact match fails closed, and any disabled spelling blocks
+the whole key. New timestamps are allocated while
 SQLite owns the writer lock. A durable clock, rather than only the maximum
 remaining row, preserves the watermark when bounded History expiry removes
 the last record of a type. It prevents new omissions, not historical replay;
@@ -80,16 +86,15 @@ an integration boundary.
 
 ## Continuing Development
 
-### Development Continuation / Last Working Context - 2026-12-07
+### Development Continuation / Last Working Context - 2026-12-13
 
-**Last worked on:** Added opt-in LAN chain review, then refined matching,
-sign-in, logout, and activity display through alpha.3.
-**Where we stopped:** The operator updated to alpha.2, approved the existing
-chain, and checked history sync on two devices. The operator approved alpha.3
-for unchanged promotion to 0.6. Historical token limits remain accepted.
-**Intended next steps:** Use the backup-first update to 0.6 when ready; no full
-operator retest is planned. MIPS build/runtime feedback is still pending.
-See [release notes](RELEASE_NOTES_0.6.md), [manual checks](MANUAL_TESTING.md), and [TODO](TODO.md).
+**Last worked on:** Hardened sync requests, chain approvals, paging and
+backup-first updates for 0.6.1 without patching the parent.
+**Where we stopped:** The operator is running 0.6. Historical token limits
+remain accepted. Synthetic checks are not a production upgrade.
+**Intended next steps:** Verify the release state before offering the operator
+a backup-first update. MIPS hardware feedback remains pending.
+See [release notes](RELEASE_NOTES_0.6.1.md), [manual checks](MANUAL_TESTING.md), and [TODO](TODO.md).
 
 Start a new pass by reading the current docs and checking Git state. Preserve
 unrelated changes, identify the requested mode/scope, and choose the bounded
@@ -99,7 +104,7 @@ approved merely because they appear in planning records. Ordinary completed
 passes follow AGENTS' standing commit/push rule unless the user holds them.
 
 For code work, first check installed SDKs in the shared location and inspect
-the relevant source/helpers. Go 1.27.4 is the current release and validation
+the relevant source/helpers. Go 1.27.5 is the current release and validation
 helper pin. Review any future pin
 change deliberately; do not run builds/scans or update dependencies during docs-only
 work. The December upstream and driver refresh is recorded in [MAINTENANCE.md](MAINTENANCE.md).
@@ -125,16 +130,20 @@ go version
 ```
 
 Source builds declare Go **1.26.0** as the module minimum. Release and validation
-helpers select Go 1.27.4.
+helpers select Go 1.27.5.
 Check the selected compiler rather than assuming which installation is active.
 See [MAINTENANCE.md](MAINTENANCE.md) for the dated toolchain record.
 
 In the maintainer's shared workspace, agents use Go installations under `~/sdk/`
 and check compatible newer installed versions before code passes. The fixed
-helper currently selects `~/sdk/go1.27.4/bin/go`. Review and validate compiler
+helper currently selects `~/sdk/go1.27.5/bin/go`. Review and validate compiler
 changes before updating that pin; do not silently fall back to system Go.
-Shared optional UI tooling is at `~/dev/playwright-tools`; sync-lite has no web
-UI and does not require Playwright for server tests.
+With explicit installation approval, `./scripts/install-go-sdk.sh install`
+installs the checksum-pinned Linux amd64 SDK and a separate govulncheck
+v1.10.0 under `~/sdk/`. It never replaces existing versions.
+Shared optional UI tooling is at `~/dev/playwright-tools`. Run
+`./scripts/test-review-ui.sh` for the isolated admin UI check. Server tests
+do not require Playwright.
 
 For all validation helpers and the optional CGO build, install these development
 prerequisites on Debian/Ubuntu if missing:
@@ -157,7 +166,7 @@ Codex, Go generators, and development linters are not runtime requirements.
 
 Clone **this fork**, which includes both the reused upstream sources and
 `sync-lite/`. A clone of `brave/go-sync` alone does not include sync-lite.
-Use this fork's `master` for development or tag `v0.6` for the release source.
+Use this fork's `master` for development or tag `v0.6.1` for the release source.
 In a directory where you want the source checkout:
 
 ```bash
@@ -178,6 +187,7 @@ changes rather than treating them as an automatic dependency upgrade.
 For a development run:
 
 ```bash
+export LISTEN_ADDR=127.0.0.1:8295
 go run .
 ```
 
@@ -212,9 +222,10 @@ possible with Go installed, but the production unit runs the binary, not `go run
 The 0.4 remediation series uses `./scripts/validate-remediation.sh` as a stable
 approval entry point. With no arguments it prints usage; fixed modes `check`,
 `smoke`, `upgrades`, `supplemental`, `build`, and `security` call the existing
-helpers using installed Go 1.27.4 from `~/sdk/go1.27.4`. Its security mode uses
-`~/sdk/go-tools/go1.27.4/govulncheck`. The upgrade matrix covers actual 0.2, 0.3,
-0.3.1, 0.4 and 0.4.1 source baselines. No mode accepts arbitrary commands,
+helpers using installed Go 1.27.5 from `~/sdk/go1.27.5`. Its security mode uses
+`~/sdk/go-tools/go1.27.5/govulncheck`. The upgrade matrix covers actual 0.2, 0.3,
+0.3.1, 0.4, 0.4.1, 0.5, all three 0.6 alphas and stable 0.6 source baselines.
+No mode accepts arbitrary commands,
 database paths or revisions, installs tools, or deploys. Build/cache writes,
 owned temporary files and loopback processes are the existing helpers' effects;
 security also queries the vulnerability database. Review the compiler pin when
@@ -271,11 +282,13 @@ service sources or writing a test file into the checkout. Run it separately from
 It has no production database input, repair mode, or deployment step.
 
 The fixed remediation helper's `upgrades` mode checks actual `0.2`, `0.3`,
-`0.3.1`, `0.4` and `0.4.1` independently, using fresh clean/WAL fixtures for each backend, plus a
+`0.3.1`, `0.4`, `0.4.1`, `0.5`, all three 0.6 alphas and `0.6` independently,
+using fresh clean/WAL fixtures for each backend, plus a
 cross-driver sequence. Each stage verifies original data before writing through
 its actual datastore and reading the new payload back. Older test executables
-also verify read/write reopen. Only the added clock table is exempted from the
-old-schema equality comparison; original objects, values and BLOBs stay exact.
+also verify read/write reopen. The added clock and optional policy objects
+are excluded from the core schema comparison. Approved policy persistence
+is checked separately on the cross-driver leg.
 
 The lower-level upgrade helper defaults to `1c0d957` (`0.2`). For a manually
 selected reviewed baseline, its existing override remains available:
@@ -310,7 +323,7 @@ Run from a clean, committed `master` checkout:
 ```
 
 With no arguments the helper prints usage only. These are fixed modes, not an
-arbitrary command or database wrapper. It selects `~/sdk/go1.27.4/bin/go` and the
+arbitrary command or database wrapper. It selects `~/sdk/go1.27.5/bin/go` and the
 fixed Linux target matrix; no system Go fallback or package
 installation. Prerequisites are the SDK, cached verified modules, Python 3,
 GCC, binutils (`readelf`) and the existing smoke requirements (OpenSSL). Missing
@@ -400,8 +413,8 @@ Sanitized `.env.example` templates remain tracked.
   SQLite updates. Use synthetic prior-version fixtures, establish migration and
   rollback compatibility, and back up consistent real state before deployment.
 - The operator approved the existing chain and saw history sync on alpha.2,
-  then approved alpha.3 for [stable 0.6](RELEASE_NOTES_0.6.md). The final
-  binary has no separate field check. Docs-only changes keep the version.
+  then approved alpha.3 for [stable 0.6](RELEASE_NOTES_0.6.md) and reported
+  deploying 0.6. No operator deployment of 0.6.1 is assumed. Docs-only changes keep the version.
   Prepend dated changelog entries with time and timezone. Review intended changes
   with `git diff --check` and `git status --short`. Standing user authorization
   covers committing and pushing completed authorized passes unless explicitly

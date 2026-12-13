@@ -5,6 +5,12 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- 2026-12-13: addressed the 0.6 review in sync-lite only. Command validation,
+  chain identity and approval, bounded paging, storage lifecycle, diagnostics,
+  operator safeguards and the patched toolchain are covered in the
+  [maintenance record](MAINTENANCE.md) and [0.6.1 notes](RELEASE_NOTES_0.6.1.md).
+  The operator previously reported deploying stable 0.6.
+
 - On 2026-12-07 the operator accepted the alpha.3 admin UI and authorized
   promotion to stable 0.6 without behavior changes. Keep the redacted UI
   screenshot and release history in the public docs; no final-binary

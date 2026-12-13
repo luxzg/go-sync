@@ -53,7 +53,8 @@ class VersionTests(unittest.TestCase):
     def test_update_decides_before_staging(self):
         cases = [(ALPHA, ALPHA, "noop"), ("0.6-alpha.10", "0.6-alpha.2", "downgrade"),
                  ("0.6", ALPHA, "downgrade"), ("0.5", ALPHA, "stage"),
-                 ("0.6-alpha.2", "0.6-alpha.10", "stage"), (ALPHA, "0.6", "stage")]
+                   ("0.6-alpha.2", "0.6-alpha.10", "stage"), (ALPHA, "0.6", "stage"),
+                   ("0.6", "0.6.1", "stage"), ("0.6.1", "0.6", "downgrade")]
         class AtStaging(Exception):
             pass
 
@@ -141,6 +142,7 @@ class ReleasePipelineTests(unittest.TestCase):
         for tag in (ALPHA, "0.6-alpha.2", "0.6-alpha.10"):
             self.assertEqual(set(release.targets_for(tag).values()), {("amd64", False), ("amd64", True)})
         self.assertEqual(release.targets_for("0.6"), release.TARGETS)
+        self.assertEqual(release.targets_for("0.6.1"), release.TARGETS)
         for arch, cgo in release.targets_for(ALPHA).values():
             prefix = f"sync-lite-{ALPHA}-linux-{arch}" + ("-cgo" if cgo else "")
             with tarfile.open(paths[prefix + ".tar.gz"]) as archive:
