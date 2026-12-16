@@ -40,11 +40,12 @@ should stay on the manual path.
 
 **Download, verify and run once.** Use Bash and curl. Confirm the public-key
 fingerprint below through an independent trusted channel first. Open a root
-shell with `sudo -i`, then paste these six lines together:
+shell with `sudo -i`. Use a private, trusted directory where `release.pub`,
+`first-install.sh` and `first-install.sh.sig` don't already exist as files
+or links. Paste these five lines together:
 
 ```bash
 tag=v0.7-alpha.2
-cd "$(mktemp -d)" &&
 curl -q -fsSLO --proto '=https' --max-redirs 3 --max-time 60 --max-filesize 65536 --fail-early "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" &&
 echo '9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628  release.pub' | sha256sum -c - &&
 openssl pkeyutl -verify -rawin -pubin -inkey release.pub -in first-install.sh -sigfile first-install.sh.sig &&

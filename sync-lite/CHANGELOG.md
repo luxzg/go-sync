@@ -5,6 +5,11 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## docs - 2026-12-16 20:44 CET (Europe/Zagreb)
+
+- Simplify the README to download the signed launcher in the current
+  trusted directory. The launcher still manages its own temporary files.
+
 ## 0.7-alpha.2 - 2026-12-16 20:39 CET (Europe/Zagreb)
 
 - Add a reusable signed `first-install.sh`. Pick one tag; the launcher
