@@ -9,6 +9,13 @@ reset Sync, delete your Sync account, or use clear-data controls.** Changes and
 deletions can propagate to other devices; touch only the test items you create.
 This guide is an operator procedure, not a claim that these checks have run.
 
+For a managed 0.7 installation, first check
+`sudo /usr/local/sbin/sync-lite-admin status`. Compare the running and
+installed versions and check the last job and backup. After a web update,
+sign back in and verify the approval switch and your existing chain before
+testing. A lost connection mid-restart is not confirmation of success or
+failure. Do not retry blindly or restore over newer writes.
+
 ## 1. Prepare Both Clients
 
 1. After an upgrade, confirm the service startup log reports the intended version

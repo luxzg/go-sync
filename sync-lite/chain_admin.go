@@ -37,6 +37,8 @@ const (
 
 type chainAdmin struct {
 	addr, authority string
+	webUpdates      bool
+	maintenance     func(context.Context, string, map[string]string) ([]byte, error)
 	salt, digest    []byte
 	csrfKey         [32]byte
 	hashSlots       chan struct{}
@@ -46,15 +48,24 @@ type chainAdmin struct {
 }
 
 func loadChainAdmin(syncAddr string, tlsReady bool) (*chainAdmin, error) {
-	mode, set := os.LookupEnv("CHAIN_REVIEW")
-	if !set || mode == "0" {
+	for _, name := range []string{"CHAIN_REVIEW", "ADMIN_UI", "ADMIN_WEB_UPDATES"} {
+		if value, ok := os.LookupEnv(name); ok && value != "0" && value != "1" {
+			return nil, fmt.Errorf("%s must be unset, 0 or 1", name)
+		}
+	}
+	ui, explicit := os.LookupEnv("ADMIN_UI")
+	if !explicit {
+		ui = os.Getenv("CHAIN_REVIEW")
+	}
+	updates := os.Getenv("ADMIN_WEB_UPDATES") == "1"
+	if ui != "1" {
+		if updates {
+			return nil, errors.New("ADMIN_WEB_UPDATES requires the admin UI")
+		}
 		return nil, nil
 	}
-	if mode != "1" {
-		return nil, errors.New("CHAIN_REVIEW must be unset, 0 or 1")
-	}
 	if !tlsReady {
-		return nil, errors.New("chain review requires the sync TLS certificate and key")
+		return nil, errors.New("admin UI requires the sync TLS certificate and key")
 	}
 	addr, err := netip.ParseAddrPort(os.Getenv("CHAIN_ADMIN_ADDR"))
 	if err != nil || !adminLAN(addr.Addr()) || addr.Port() == 0 {
@@ -63,7 +74,7 @@ func loadChainAdmin(syncAddr string, tlsReady bool) (*chainAdmin, error) {
 	_, port, err := net.SplitHostPort(syncAddr)
 	syncPort, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || portErr != nil || uint16(syncPort) == addr.Port() {
-		return nil, errors.New("chain review requires a numeric sync port distinct from the admin port")
+		return nil, errors.New("admin UI requires a numeric sync port distinct from the admin port")
 	}
 	host := addr.Addr().String()
 	if dns, ok := os.LookupEnv("CHAIN_ADMIN_HOST"); ok && dns != "" {
@@ -81,8 +92,27 @@ func loadChainAdmin(syncAddr string, tlsReady bool) (*chainAdmin, error) {
 		return nil, err
 	}
 	a := &chainAdmin{addr: addr.String(), authority: authority, salt: salt, digest: digest, hashSlots: make(chan struct{}, 2)}
+	a.webUpdates = updates
+	if updates {
+		a.maintenance = maintenanceRequest
+	}
 	rand.Read(a.csrfKey[:])
 	return a, nil
+}
+
+// Call after configuration validation and before serving either listener.
+// CHAIN_REVIEW seeds the policy once, not on every restart. An old decisions
+// table without an explicit legacy setting is treated conservatively as protected.
+func (s *SQLiteStore) initConfiguredChainReview(ctx context.Context, adminEnabled bool) error {
+	protected, err := s.reviewEnabled(ctx)
+	if err != nil {
+		return err
+	}
+	mode, explicit := os.LookupEnv("CHAIN_REVIEW")
+	if !adminEnabled && !protected && mode != "1" {
+		return nil
+	}
+	return s.initReviewPolicy(ctx, mode == "1" || (!explicit && protected))
 }
 
 func adminLAN(addr netip.Addr) bool { return addr.Is4() && addr.IsPrivate() }
@@ -189,12 +219,16 @@ func (l *adminAttempts) success(peer netip.Addr, window time.Time) {
 
 type chainAdminStore interface {
 	listChains(context.Context) ([]chainRecord, error)
-	compareAndSetChainApproval(context.Context, string, string, bool) error
+	applyChainDecision(context.Context, string, string, bool, string) error
+	reviewPolicy(context.Context) (reviewPolicy, error)
+	setReviewEnabled(context.Context, string, bool) error
 }
 
 func (a *chainAdmin) handler(store *SQLiteStore) http.Handler { return a.reviewHandler(store) }
 
 type chainReviewView struct {
+	Policy                              reviewPolicy
+	PolicyToken                         string
 	Pending, Approved, Revoked, Undated []chainRecord
 	Total, HiddenRevoked                int
 	PendingLimit, RecordLimit           int
@@ -243,7 +277,9 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-		if r.URL.Path != "/" && r.URL.Path != "/login" && r.URL.Path != "/logout" {
+		switch r.URL.Path {
+		case "/", "/login", "/logout", "/policy", "/about", "/updates/check", "/updates/review", "/updates/install", "/updates/status":
+		default:
 			http.NotFound(w, r)
 			return
 		}
@@ -251,7 +287,13 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path != "/" && r.Method != http.MethodPost {
+		if r.URL.Path == "/about" || r.URL.Path == "/updates/status" {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+		} else if r.URL.Path != "/" && r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -267,16 +309,22 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 			return
 		}
 		if session == "" {
-			if r.Method == http.MethodGet {
-				showAdminLogin(w, http.StatusOK, "")
+			if r.Method == http.MethodGet && r.URL.Path != "/updates/status" {
+				showAdminLogin(w, http.StatusOK, "", r.URL.Path == "/about")
 			} else {
 				http.Error(w, "Sign in again", http.StatusUnauthorized)
 			}
 			return
 		}
+		if r.URL.Path == "/about" || strings.HasPrefix(r.URL.Path, "/updates/") {
+			a.serveUpdates(w, r, session)
+			return
+		}
 		if r.Method == http.MethodPost {
 			if r.URL.Path == "/logout" {
 				a.logout(w, r, session)
+			} else if r.URL.Path == "/policy" {
+				a.changeReviewPolicy(w, r, store, session)
 			} else {
 				a.changeApproval(w, r, store, session)
 			}
@@ -292,13 +340,19 @@ func (a *chainAdmin) reviewHandler(store chainAdminStore) http.Handler {
 			}
 			window = values.Get("window")
 		}
-		rows, err := store.listChains(r.Context())
+		policy, err := store.reviewPolicy(r.Context())
+		var rows []chainRecord
+		if err == nil && policy.Enabled {
+			rows, err = store.listChains(r.Context())
+		}
 		if err != nil {
 			showReviewError(w, http.StatusInternalServerError, "Cannot load chains. Check the service and database availability.")
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		view := reviewView(rows, window, time.Now())
+		view.Policy = policy
+		view.PolicyToken = a.formToken(session, policyPurpose(policy.Generation, !policy.Enabled))
 		view.Token = func(purpose string) string { return a.formToken(session, purpose) }
 		_ = chainReviewPage.Execute(w, view)
 	})
@@ -310,10 +364,13 @@ func showReviewError(w http.ResponseWriter, status int, message string) {
 	_ = chainReviewErrorPage.Execute(w, message)
 }
 
-func showAdminLogin(w http.ResponseWriter, status int, message string) {
+func showAdminLogin(w http.ResponseWriter, status int, message string, about bool) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_ = chainLoginPage.Execute(w, struct{ Error string }{message})
+	_ = chainLoginPage.Execute(w, struct {
+		Error string
+		About bool
+	}{message, about})
 }
 
 func (a *chainAdmin) session(r *http.Request) string {
@@ -361,17 +418,21 @@ func (a *chainAdmin) login(w http.ResponseWriter, r *http.Request, peer netip.Ad
 	window, allowed := a.attempts.reserve(peer, time.Now())
 	if !allowed {
 		w.Header().Set("Retry-After", "60")
-		showAdminLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
+		showAdminLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.", false)
 		return
 	}
 	if !readAdminForm(w, r, 4096) {
 		return
 	}
 	f := r.PostForm
+	about := len(f["return"]) == 1 && f.Get("return") == "about"
+	if about {
+		f.Del("return")
+	}
 	password := f.Get("password")
 	if len(f) != 2 || len(f["username"]) != 1 || len(f["password"]) != 1 ||
 		f.Get("username") != "admin" || !validAdminPassword(password) {
-		showAdminLogin(w, http.StatusUnauthorized, "Incorrect username or password.")
+		showAdminLogin(w, http.StatusUnauthorized, "Incorrect username or password.", about)
 		return
 	}
 	select {
@@ -379,21 +440,25 @@ func (a *chainAdmin) login(w http.ResponseWriter, r *http.Request, peer netip.Ad
 		defer func() { <-a.hashSlots }()
 	default:
 		w.Header().Set("Retry-After", "1")
-		showAdminLogin(w, http.StatusTooManyRequests, "Sign-in is busy. Try again shortly.")
+		showAdminLogin(w, http.StatusTooManyRequests, "Sign-in is busy. Try again shortly.", about)
 		return
 	}
 	key, err := pbkdf2.Key(sha256.New, password, a.salt, adminHashRounds, sha256.Size)
 	if err != nil || subtle.ConstantTimeCompare(key, a.digest) != 1 {
-		showAdminLogin(w, http.StatusUnauthorized, "Incorrect username or password.")
+		showAdminLogin(w, http.StatusUnauthorized, "Incorrect username or password.", about)
 		return
 	}
 	a.attempts.success(peer, window)
 	session := a.newSession(previous)
 	if session == "" {
-		showAdminLogin(w, http.StatusServiceUnavailable, "Too many active admin sessions. Sign out in another browser or try again later.")
+		showAdminLogin(w, http.StatusServiceUnavailable, "Too many active admin sessions. Sign out in another browser or try again later.", about)
 		return
 	}
 	http.SetCookie(w, adminCookie(session, int(adminSessionTTL/time.Second)))
+	if about {
+		http.Redirect(w, r, "/about", http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -420,8 +485,53 @@ func (a *chainAdmin) formToken(session, purpose string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func decisionPurpose(id, generation string) string {
-	return id + ":" + generation
+func decisionPurpose(id, generation, policy string) string {
+	return id + ":" + generation + ":" + policy
+}
+
+func adminHexID(id string) bool {
+	return len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
+}
+
+func policyPurpose(generation string, enable bool) string {
+	if enable {
+		return "enable:" + generation
+	}
+	return "disable:" + generation
+}
+
+func (a *chainAdmin) changeReviewPolicy(w http.ResponseWriter, r *http.Request, store chainAdminStore, session string) {
+	if !readAdminForm(w, r, 2048) {
+		return
+	}
+	f := r.PostForm
+	action, generation := f.Get("action"), f.Get("generation")
+	if len(f) != 3 || len(f["action"]) != 1 || len(f["generation"]) != 1 || len(f["csrf"]) != 1 ||
+		!adminHexID(generation) || (action != "enable" && action != "disable" && action != "confirm-disable") {
+		http.Error(w, "Invalid policy change", http.StatusBadRequest)
+		return
+	}
+	if !hmac.Equal([]byte(f.Get("csrf")), []byte(a.formToken(session, action+":"+generation))) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	if action == "disable" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = chainDisablePage.Execute(w, struct{ Generation, Token string }{
+			generation, a.formToken(session, "confirm-disable:"+generation),
+		})
+		return
+	}
+	err := store.setReviewEnabled(r.Context(), generation, action == "enable")
+	if errors.Is(err, sql.ErrNoRows) {
+		showReviewError(w, http.StatusConflict, "The approval setting changed. Reload before deciding again.")
+		return
+	}
+	if err != nil {
+		showReviewError(w, http.StatusInternalServerError, "Cannot confirm this change. Check the current approval setting before trying again.")
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func readAdminForm(w http.ResponseWriter, r *http.Request, maxBytes int64) bool {
@@ -448,18 +558,19 @@ func (a *chainAdmin) changeApproval(w http.ResponseWriter, r *http.Request, stor
 		return
 	}
 	f := r.PostForm
-	id, generation, action := f.Get("id"), f.Get("generation"), f.Get("action")
-	if len(f) != 4 || len(f["id"]) != 1 || len(f["action"]) != 1 || len(f["csrf"]) != 1 ||
-		len(f["generation"]) != 1 || len(generation) != 32 || strings.Trim(generation, "0123456789abcdef") != "" ||
+	id, generation, action, policy := f.Get("id"), f.Get("generation"), f.Get("action"), f.Get("policy")
+	if len(f) != 5 || len(f["id"]) != 1 || len(f["action"]) != 1 || len(f["csrf"]) != 1 ||
+		len(f["policy"]) != 1 || !adminHexID(policy) ||
+		len(f["generation"]) != 1 || !adminHexID(generation) ||
 		len(id) != sha256.Size*2 || strings.Trim(id, "0123456789abcdef") != "" || (action != "approve" && action != "revoke") {
 		http.Error(w, "Invalid decision", http.StatusBadRequest)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(f.Get("csrf")), []byte(a.formToken(session, decisionPurpose(id, generation)))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(f.Get("csrf")), []byte(a.formToken(session, decisionPurpose(id, generation, policy)))) != 1 {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	err := store.compareAndSetChainApproval(r.Context(), id, generation, action == "approve")
+	err := store.applyChainDecision(r.Context(), id, generation, action == "approve", policy)
 	if errors.Is(err, sql.ErrNoRows) {
 		showReviewError(w, http.StatusConflict, "This chain changed, expired or is no longer eligible. Your decision was not applied.")
 		return

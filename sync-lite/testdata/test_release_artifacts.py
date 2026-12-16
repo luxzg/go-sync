@@ -1,7 +1,9 @@
 """Synthetic packaging regressions; never builds, deploys or reads user state."""
 
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -12,7 +14,9 @@ SPEC = importlib.util.spec_from_file_location(
     "release_artifacts", Path(__file__).resolve().parent.parent / "scripts/release_artifacts.py"
 )
 release = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(release)
+with patch.object(sys, "path", [str(Path(SPEC.origin).parent), *sys.path]):
+    SPEC.loader.exec_module(release)
+    import sync_lite_delivery as delivery
 GITHUB_SPEC = importlib.util.spec_from_file_location(
     "github_release", Path(__file__).resolve().parent.parent / "scripts/github-release.py"
 )
@@ -93,6 +97,12 @@ class ReleaseArtifactTests(unittest.TestCase):
                     release.write_archive(archive, entries + [(prefix + name, b"synthetic", 0o644)])
                     with self.assertRaisesRegex(ValueError, "Private agent files"):
                         release.verify_source_archive(archive, "0.5")
+            for name in ("sync-lite/.release-keys/material", "release.key", "sub/release.pass",
+                         "sync-lite/release.pub"):
+                with self.subTest(name=name):
+                    release.write_archive(archive, entries + [(prefix + name, b"synthetic", 0o644)])
+                    with self.assertRaisesRegex(ValueError, "signing"):
+                        release.verify_source_archive(archive, "0.5")
 
     def test_dirty_checkout_rejected(self):
         with patch.object(release, "run", return_value=" M sync-lite/README.md\n"):
@@ -125,6 +135,172 @@ class ReleaseArtifactTests(unittest.TestCase):
             (root / "SHA256SUMS").write_text("0" * 64 + "  binary\n")
             with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
                 release.verify(root, "synthetic-commit", "0.4")
+
+
+class SignedPackagingTests(unittest.TestCase):
+    VERSION = "0.7-alpha.1"
+    REVISION = "ab" * 20
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.dist = self.root / "dist"
+        self.source = self.root / "checkout"
+        self.lite = self.source / "sync-lite"
+        self.signing = release.release_signing
+        self.archive = self.dist / f"sync-lite-{self.VERSION}-linux-amd64.tar.gz"
+        for name in (*release.DOCS, f"RELEASE_NOTES_{self.VERSION}.md", "scripts/stage-release.sh",
+                     "deploy/sync-lite.env.example", "deploy/sync-lite.service.example",
+                     *("scripts/" + module for module in self.signing.MODULES)):
+            path = self.lite / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic " + name)
+        (self.source / "LICENSE").write_text("synthetic license")
+        # Never inspect the maintainer's credentials; use isolated fixture paths.
+        for attr, value in (
+            ("PRIVATE", self.root / "test.key"), ("PUBLIC", self.root / "test.pub"),
+            ("PASS", self.root / "test.pass"), ("check_private", lambda: None),
+        ):
+            self.replace(self.signing, attr, value)
+        self.replace(release, "LITE", self.root)
+        self.replace(release, "GO", Path(sys.executable))
+        self.replace(release, "version", lambda: self.VERSION)
+        self.replace(release, "clean_revision", lambda: self.REVISION)
+        self.replace(release, "source_snapshot", lambda *args: self.source)
+        self.replace(release, "license_text", lambda *args: b"synthetic notices")
+        self.replace(release, "run", self.fake_run)
+        release.build()
+
+    def replace(self, module, name, value):
+        replacement = patch.object(module, name, value)
+        replacement.start()
+        self.addCleanup(replacement.stop)
+
+    def fake_run(self, args, *, arch="amd64", cgo=False, **kwargs):
+        if args[:2] == [release.GO, "build"]:
+            # The later --version probe does not receive the build environment.
+            self.assertEqual(cgo, "sqlite_cgo" in args)
+            driver = "mattn" if cgo else "modernc"
+            identity = f"sync-lite {self.VERSION} (sqlite: {driver}; linux/{arch}; {release.GO_VERSION})"
+            args[args.index("-o") + 1].write_text(identity)
+        elif args[-1] == "--version":
+            return args[0].read_text()
+        elif args[:3] == [release.GO, "version", "-m"]:
+            return (f"{args[-1]}: {release.GO_VERSION}\nbuild\tGOOS=linux\nbuild\tGOARCH={arch}\n"
+                    f"build\tCGO_ENABLED={int(args[-1].name.endswith('-cgo'))}\n"
+                    f"build\tvcs.revision={self.REVISION}\nbuild\tvcs.modified=false\n")
+        elif args[:2] == ["git", "archive"]:
+            import gzip
+            tar = self.root / "fixture.tar.gz"
+            release.write_archive(tar, [
+                (f"go-sync-lite-{self.VERSION}-source/{name}", b"source", 0o644)
+                for name in ("LICENSE", "sync-lite/main.go", "command/command.go")
+            ])
+            return gzip.decompress(tar.read_bytes())
+        elif args[:2] == ["git", "show"]:
+            return (self.source / args[2].split(":", 1)[1]).read_bytes()
+        elif args[0] != "readelf" and args[:2] != [sys.executable, self.lite / "testdata/smoke_server.py"]:
+            raise AssertionError(f"Unexpected command: {args}")
+        return ""
+
+    def sign(self, *, pin_fixture=True):
+        self.signing.PASS.write_text("disposable test fixture\n")
+        password = f"file:{self.signing.PASS}"
+        self.signing.openssl("genpkey", "-algorithm", "Ed25519", "-aes-256-cbc",
+                             "-pass", password, "-out", self.signing.PRIVATE)
+        self.signing.openssl("pkey", "-in", self.signing.PRIVATE, "-passin", password,
+                             "-pubout", "-out", self.signing.PUBLIC)
+        if pin_fixture:
+            self.replace(release, "PUBLIC_KEY_SHA256", release.sha(self.signing.PUBLIC))
+        with patch.object(sys, "argv", ["release_artifacts.py", "sign"]):
+            release.main()
+
+    def test_signed_matrix_and_unsigned_publication_gate(self):
+        self.assertEqual(set(release.targets_for(self.VERSION)), {"modernc", "mattn"})
+        self.assertEqual(release.targets_for("0.7"), release.TARGETS)
+        self.assertTrue(all(release.requires_signing(v) for v in (self.VERSION, "0.7", "0.10", "1.0")))
+        self.assertFalse(release.requires_signing("0.6-alpha.1"))
+        for name in self.signing.ASSETS:
+            self.assertFalse((self.dist / name).exists())
+        for mode in ("push-tag", "draft", "publish", "verify"):
+            with (self.subTest(mode=mode), patch.object(sys, "argv", ["github-release.py", mode]),
+                  patch.object(github, "preflight"), patch.object(github, "command") as command,
+                  self.assertRaisesRegex(ValueError, "sign")):
+                github.main()
+            command.assert_not_called()
+
+    def test_signed_metadata_and_upload(self):
+        self.sign()
+        # Public verification and upload must work with only the published PEM.
+        self.signing.PUBLIC.unlink()
+        self.signing.PRIVATE.unlink()
+        self.signing.PASS.unlink()
+        release.verify(self.dist, self.REVISION, self.VERSION)
+        paths = github.asset_paths(self.dist, self.VERSION)
+        self.assertEqual(len(paths), 6 + len(self.signing.ASSETS))
+        metadata = json.loads(paths["release-manifest.json"].read_bytes())
+        sums = paths["SHA256SUMS.downloads"].read_text().splitlines()
+        for name in self.signing.ASSETS:
+            self.assertIn(name, metadata["files"])
+            self.assertEqual(metadata["signed_assets"][name], release.sha(paths[name]))
+            self.assertIn(f"{release.sha(paths[name])}  {name}", sums)
+        candidate = delivery.verify_manifest(paths["release.json"].read_bytes(),
+                                             paths["release.sig"].read_bytes(),
+                                             paths["release.pub"], "v" + self.VERSION)
+        self.assertEqual(candidate["sha256"], release.sha(self.archive))
+        for name, path in paths.items():
+            if not name.endswith(".tar.gz") or name.endswith("-source.tar.gz"):
+                continue
+            with tarfile.open(path) as archive:
+                members = set(archive.getnames())
+                for module in self.signing.MODULES:
+                    self.assertEqual(any(m.endswith("/scripts/" + module) for m in members),
+                                     path == self.archive)
+                self.assertFalse(any(m.endswith((".key", ".pass", ".pub")) for m in members))
+        draft = {"tag_name": "v" + self.VERSION, "draft": True, "prerelease": True,
+                 "assets": [], "html_url": "https://example.invalid/release"}
+        assets = [dict(name=name, state="uploaded", digest="sha256:" + release.sha(path))
+                  for name, path in paths.items()]
+        with (patch.object(sys, "argv", ["github-release.py", "draft"]),
+              patch.object(github, "preflight"), patch.object(github, "verify_refs"),
+              patch.object(github, "command") as command,
+              patch.object(github, "find_release", side_effect=[draft, dict(draft, assets=assets)])):
+            github.main()
+        command.assert_called_once()
+        self.assertEqual(command.call_args.args[:3], ("gh", "release", "upload"))
+        self.assertEqual(set(command.call_args.args[6:]), {str(path) for path in paths.values()})
+
+    def test_signing_requires_maintainer_pin_before_signing(self):
+        with patch.object(self.signing, "package") as package:
+            with self.assertRaisesRegex(ValueError, "pinned PEM"):
+                self.sign(pin_fixture=False)
+            package.assert_not_called()
+
+    def test_published_key_is_not_a_trust_anchor(self):
+        self.sign()
+        with patch.object(release, "PUBLIC_KEY_SHA256", "0" * 64):
+            with self.assertRaisesRegex(ValueError, "pinned PEM"):
+                release.verify(self.dist, self.REVISION, self.VERSION)
+
+    def test_invalid_installer_rejected_even_with_rewritten_checksums(self):
+        self.sign()
+        (self.dist / self.signing.INSTALLER).write_bytes(b"replacement")
+        metadata = json.loads((self.dist / "release-manifest.json").read_bytes())
+        release.write_metadata(self.dist, metadata, signed=True)
+        with (patch.object(sys, "argv", ["github-release.py", "publish"]),
+              patch.object(github, "preflight"), patch.object(github, "command") as command,
+              self.assertRaises((ValueError, subprocess.CalledProcessError))):
+            github.main()
+        command.assert_not_called()
+
+    def test_failed_signature_is_not_published(self):
+        before = (self.dist / "SHA256SUMS").read_bytes()
+        with patch.object(self.signing, "verify", side_effect=ValueError("rejected")):
+            with self.assertRaisesRegex(ValueError, "rejected"):
+                self.sign()
+        self.assertEqual((self.dist / "SHA256SUMS").read_bytes(), before)
+        self.assertFalse(any((self.dist / name).exists() for name in self.signing.ASSETS))
 
 
 if __name__ == "__main__":

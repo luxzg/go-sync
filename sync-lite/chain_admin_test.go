@@ -27,6 +27,11 @@ var reviewTestHash = sync.OnceValues(func() (string, error) {
 
 func testChainAdmin(t *testing.T) *chainAdmin {
 	t.Helper()
+	t.Setenv("ADMIN_UI", "0")
+	if err := os.Unsetenv("ADMIN_UI"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADMIN_WEB_UPDATES", "0")
 	hash, err := reviewTestHash()
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +53,7 @@ func TestChainAdminConfig(t *testing.T) {
 		t.Fatal("wrong listener or DNS authority")
 	}
 	for _, tc := range []struct{ key, value string }{
+		{"ADMIN_UI", "true"}, {"ADMIN_UI", ""}, {"ADMIN_WEB_UPDATES", "2"}, {"ADMIN_WEB_UPDATES", " 1"},
 		{"CHAIN_REVIEW", ""}, {"CHAIN_REVIEW", "true"}, {"CHAIN_REVIEW", " 1"},
 		{"CHAIN_ADMIN_ADDR", ":8296"}, {"CHAIN_ADMIN_ADDR", "0.0.0.0:8296"},
 		{"CHAIN_ADMIN_ADDR", "127.0.0.1:8296"}, {"CHAIN_ADMIN_ADDR", "203.0.113.1:8296"},
@@ -126,7 +132,15 @@ func (s *reviewTestStore) listChains(context.Context) ([]chainRecord, error) {
 	return s.rows, s.err
 }
 
-func (s *reviewTestStore) compareAndSetChainApproval(_ context.Context, id, generation string, approve bool) error {
+func (s *reviewTestStore) reviewPolicy(context.Context) (reviewPolicy, error) {
+	return reviewPolicy{Enabled: true, Generation: strings.Repeat("0", 32)}, nil
+}
+
+func (s *reviewTestStore) setReviewEnabled(context.Context, string, bool) error {
+	return errors.New("unexpected policy change")
+}
+
+func (s *reviewTestStore) applyChainDecision(_ context.Context, id, generation string, approve bool, _ string) error {
 	s.writes++
 	s.id, s.generation, s.approval = id, generation, approve
 	return s.err
@@ -268,8 +282,9 @@ func TestChainAdminInvalidForm(t *testing.T) {
 	s := new(reviewTestStore)
 	id := strings.Repeat("b", 64)
 	generation := strings.Repeat("c", 32)
-	token := a.formToken("test", id+":"+generation)
-	form := url.Values{"id": {id}, "action": {"approve"}, "generation": {generation}, "csrf": {token}}.Encode()
+	policy := strings.Repeat("e", 32)
+	token := a.formToken("test", decisionPurpose(id, generation, policy))
+	form := url.Values{"id": {id}, "action": {"approve"}, "generation": {generation}, "policy": {policy}, "csrf": {token}}.Encode()
 	for _, tc := range []struct {
 		name, body, media string
 		status            int
@@ -282,6 +297,7 @@ func TestChainAdminInvalidForm(t *testing.T) {
 		{"duplicate generation", form + "&generation=" + generation, "", 400},
 		{"invalid generation", strings.Replace(form, generation, strings.Repeat("z", 32), 1), "", 400},
 		{"other generation", strings.Replace(form, generation, strings.Repeat("d", 32), 1), "", 403},
+		{"other policy", strings.Replace(form, policy, strings.Repeat("f", 32), 1), "", 403},
 		{"wrong token", strings.Replace(form, token, "x", 1), "", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

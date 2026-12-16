@@ -15,7 +15,7 @@ import release_artifacts as artifacts
 REPO = "luxzg/go-sync"
 REMOTE_URLS = {f"git@github.com:{REPO}.git", f"https://github.com/{REPO}.git"}
 BRANCH = "refs/heads/master"
-MODES = ("check", "push-tag", "draft", "verify", "publish")
+MODES = ("check", "push-tag", "draft", "verify", "publish", "roundtrip")
 ALPHA_TAG = re.compile(r"v0\.6-alpha\.([1-9][0-9]{0,5})")
 ENV = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")
 
@@ -41,10 +41,8 @@ def preflight():
 
 
 def asset_paths(directory, version):
-    names = [f"sync-lite-{version}-linux-{arch}{'-cgo' if cgo else ''}.tar.gz"
-             for arch, cgo in artifacts.targets_for(version).values()]
-    names += [f"go-sync-lite-{version}-source.tar.gz", "SHA256SUMS.downloads",
-              "release-manifest.json", "stage-release.sh"]
+    names = artifacts.download_names(version, signed=artifacts.requires_signing(version))
+    names += ["SHA256SUMS.downloads", "release-manifest.json"]
     return {name: artifacts.regular(directory / name) for name in names}
 
 
@@ -141,11 +139,39 @@ def retire_alpha(old_tag, successor_tag):
     print(f"Retired {old_tag} release; Git tag retained. {successor_tag} remains published; {stable['tag_name']} remains latest.")
 
 
+def roundtrip(directory, version, revision):
+    """Use the installed updater's anonymous download path, never run an asset."""
+    import sync_lite_delivery as delivery
+    channel = "testing" if "-alpha." in version else "stable"
+    key = artifacts.pinned_public(directory / "release.pub")
+    candidate = delivery.discover(channel, key)
+    if (candidate["version"] != version or candidate["revision"] != revision or
+            delivery.discover(channel, key, "v" + version) != candidate):
+        raise ValueError("Anonymous discovery or exact tag disagrees with this release")
+    with tempfile.TemporaryDirectory() as work:
+        dest = Path(work)
+        archive = delivery.fetch(candidate, dest)
+        tree = dest / "stage"
+        tree.mkdir(mode=0o700)
+        delivery.unpack(candidate, archive, tree)
+        if artifacts.sha(archive) != artifacts.sha(directory / archive.name):
+            raise ValueError("Published archive differs from local build")
+        for name in artifacts.release_signing.ASSETS:
+            local = directory / name
+            url = f"https://github.com/{REPO}/releases/download/v{version}/{name}"
+            with (dest / name).open("xb") as out:
+                delivery._download(url, local.stat().st_size, out)
+            if artifacts.sha(dest / name) != artifacts.sha(local):
+                raise ValueError("Published asset differs: " + name)
+        artifacts.release_signing.verify(archive, version, revision, dest, key)
+    print("PASS: public discovery, exact tag, anonymous downloads, signatures and extraction")
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         print("Usage: ./scripts/github-release.py {" + "|".join(MODES) + "}")
-        print("Uses the current committed sync-lite version and existing verified dist/ files.")
+        print("Uses verified dist/ files; 0.7+ requires release-artifacts.sh sign before publication.")
         print("With explicit authorization: ./scripts/github-release.py retire-alpha OLD_TAG NEW_TAG")
         return
     if len(args) == 3 and args[0] == "retire-alpha":
@@ -159,7 +185,6 @@ def main():
     revision, version = artifacts.clean_revision(), artifacts.version()
     tag = "v" + version
     prerelease = "-alpha." in version
-    tag_ref = "refs/tags/" + tag
     if mode == "check":
         print(f"Release target: {REPO} master at {revision}; tag {tag}")
         release = find_release(tag)
@@ -171,9 +196,17 @@ def main():
         return
 
     directory = artifacts.LITE / "dist"
-    if directory.is_symlink():
-        raise ValueError("Refusing a symlinked dist directory")
-    artifacts.verify(directory, revision, version)
+    with artifacts.release_lock(directory, shared=True):
+        artifacts.verify(directory, revision, version)
+        if mode == "roundtrip":
+            return roundtrip(directory, version, revision)
+        publish_verified(mode, directory, revision, version)
+
+
+def publish_verified(mode, directory, revision, version):
+    tag = "v" + version
+    tag_ref = "refs/tags/" + tag
+    prerelease = "-alpha." in version
     if mode == "push-tag":
         if command("git", "tag", "--list", tag) != tag:
             command("git", "tag", "-a", tag, "-m", f"sync-lite {version}", revision)

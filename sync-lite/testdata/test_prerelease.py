@@ -1,7 +1,6 @@
 """Offline release-channel contract tests. No Git writes, Go builds or service actions."""
 
 import gzip
-from contextlib import nullcontext
 import os
 from pathlib import Path
 import subprocess
@@ -13,7 +12,7 @@ from unittest.mock import call, patch
 
 sys.dont_write_bytecode = True
 from test_release_artifacts import github, release
-from test_sync_lite_admin import admin
+from test_sync_lite_admin import admin, maintenance
 
 ALPHA = "0.6-alpha.1"
 TAG = "v" + ALPHA
@@ -55,36 +54,13 @@ class VersionTests(unittest.TestCase):
                  ("0.6", ALPHA, "downgrade"), ("0.5", ALPHA, "stage"),
                    ("0.6-alpha.2", "0.6-alpha.10", "stage"), (ALPHA, "0.6", "stage"),
                    ("0.6", "0.6.1", "stage"), ("0.6.1", "0.6", "downgrade")]
-        class AtStaging(Exception):
-            pass
-
         for current, target, action in cases:
-            with self.subTest(current=current, target=target), tempfile.TemporaryDirectory() as work:
-                root = Path(work)
-                with ((root / "lock").open("wb") as lock,
-                      patch.object(admin.os, "geteuid", return_value=0),
-                      patch.dict(admin.os.environ, SUDO_UID="1234"), patch.object(admin.os, "umask"),
-                      patch.object(admin.platform, "system", return_value="Linux"),
-                      patch.object(admin.platform, "machine", return_value="x86_64"),
-                      patch.object(admin.platform, "freedesktop_os_release", return_value={"ID": "debian"}),
-                      patch.object(admin.pwd, "getpwuid") as account, patch.object(admin, "secure_root_path"),
-                      patch.object(admin.os, "open", side_effect=lambda *args: os.dup(lock.fileno())),
-                      patch.object(admin, "check_update_layout"), patch.object(admin, "installed_version", return_value=current),
-                      patch.object(admin.tempfile, "TemporaryDirectory", return_value=nullcontext(work)),
-                      patch.object(admin, "stage", side_effect=AtStaging) as stage):
-                    account.return_value.pw_name = "fixture-user"
-                    args = ["update", "v" + target]
-                    if action == "stage":
-                        with self.assertRaises(AtStaging):
-                            admin.main(args)
-                        stage.assert_called_once_with("fixture-user", root, target)
-                    else:
-                        if action == "downgrade":
-                            with self.assertRaisesRegex(ValueError, "downgrade"):
-                                admin.main(args)
-                        else:
-                            admin.main(args)
-                        stage.assert_not_called()
+            with self.subTest(current=current, target=target):
+                if action == "downgrade":
+                    with self.assertRaisesRegex(ValueError, "downgrade"):
+                        maintenance.decision(admin, current, target)
+                else:
+                    self.assertEqual(maintenance.decision(admin, current, target), action == "stage")
 
 
 class ReleasePipelineTests(unittest.TestCase):

@@ -140,8 +140,25 @@ code { overflow-wrap: anywhere; }
   font-variant-numeric: tabular-nums;
 }
 .dates dd { overflow-wrap: anywhere; }
+.tabs { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--line); }
+a { color: var(--accent); text-underline-offset: .2em; }
+.tabs a { padding: .6rem .25rem; color: var(--muted); font-weight: 600; text-decoration: none; }
+.tabs a:hover, .tabs a[aria-current] { color: var(--accent); }
+.tabs a[aria-current] { border-bottom: 3px solid currentColor; }
+.policy { margin-top: 1.25rem; padding: 1rem; }
+.policy > div { flex: 1 1 24rem; }
+.policy .actions { margin-top: 1rem; }
+.facts { display: grid; grid-template-columns: minmax(7rem, 1fr) 2fr; gap: .6rem 1rem; margin: .75rem 0; }
+.facts dd, .updates { overflow-wrap: anywhere; }
+.updates .group { margin-top: 1.25rem; }
+.updates .actions { padding: .75rem 1rem 1rem; }
+.notes { white-space: pre-wrap; }
+.updates button:disabled { cursor: wait; opacity: .7; }
 @media (max-width: 34rem) {
   .chain { align-items: flex-start; flex-direction: column; }
+  .policy > div { flex: auto; }
+  .facts { grid-template-columns: 1fr; gap: .15rem; }
+  .facts dt:not(:first-child) { margin-top: .5rem; }
   .filter label { flex-basis: 100%; }
 }
 `
@@ -165,11 +182,12 @@ var chainLoginPage = template.Must(template.New("login").Parse(chainAdminHead + 
 <body class="login-view">
   <main class="panel login-panel" aria-labelledby="login-title">
     <header>
-      <h1 id="login-title">Sign in to chain review</h1>
+      <h1 id="login-title">{{if .About}}Sign in to sync-lite{{else}}Sign in to chain review{{end}}</h1>
       <p>Use your sync-lite administrator credentials.</p>
     </header>
     {{with .Error}}<p class="login-error" role="alert">{{.}}</p>{{end}}
     <form class="login-form" action="/login" method="post">
+      {{if .About}}<input type="hidden" name="return" value="about">{{end}}
       <label class="field">Username
         <input type="text" name="username" value="admin" autocomplete="username" autocapitalize="none" spellcheck="false" required>
       </label>
@@ -181,7 +199,25 @@ var chainLoginPage = template.Must(template.New("login").Parse(chainAdminHead + 
   </main>
 </body>
 </html>
-{{define "title"}}Sign in to chain review{{end}}
+{{define "title"}}Sign in{{end}}
+`))
+
+var chainDisablePage = template.Must(template.New("disable").Parse(chainAdminHead + `
+<body class="login-view">
+  <main class="panel login-panel">
+    <h1>Disable chain approval?</h1>
+    <p class="login-error">Any authenticated chain that can reach this server will be allowed to sync, including revoked and pending chains.</p>
+    <p class="note">Your decisions will be kept and enforced again if you re-enable approval.</p>
+    <form class="login-form" action="/policy" method="post">
+      <input type="hidden" name="generation" value="{{.Generation}}">
+      <input type="hidden" name="csrf" value="{{.Token}}">
+      <button class="danger" type="submit" name="action" value="confirm-disable">Confirm and disable approval</button>
+      <a href="/">Cancel</a>
+    </form>
+  </main>
+</body>
+</html>
+{{define "title"}}Disable chain approval?{{end}}
 `))
 
 var chainReviewErrorPage = template.Must(template.New("review-error").Parse(chainAdminHead + `
@@ -199,23 +235,28 @@ var chainReviewErrorPage = template.Must(template.New("review-error").Parse(chai
 `))
 
 type chainReviewRows struct {
-	Rows  []chainRecord
-	Token func(string) string
+	Rows   []chainRecord
+	Token  func(string) string
+	Policy string
 }
 
 var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMap{
 	"decisionPurpose": decisionPurpose,
 	"utc":             func(s int64) time.Time { return time.Unix(s, 0).UTC() },
-	"rows": func(records []chainRecord, token func(string) string) chainReviewRows {
-		return chainReviewRows{Rows: records, Token: token}
+	"rows": func(records []chainRecord, view chainReviewView) chainReviewRows {
+		return chainReviewRows{Rows: records, Token: view.Token, Policy: view.Policy.Generation}
 	},
 }).Parse(chainAdminHead + `
 <body>
   <main class="dashboard">
+    <nav class="tabs" aria-label="Administration">
+      <a href="/" aria-current="page">Chain review</a>
+      <a href="/about">About &amp; Updates</a>
+    </nav>
     <header class="review-header">
       <div>
         <h1>Chain review</h1>
-        <p>Match the shortened Brave Sync Username with the requester before approving their chain.</p>
+        {{if .Policy.Enabled}}<p>Match the shortened Brave Sync Username with the requester before approving their chain.</p>{{end}}
       </div>
       <form action="/logout" method="post">
         <input type="hidden" name="csrf" value="{{call .Token "logout"}}">
@@ -223,6 +264,23 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
       </form>
     </header>
 
+    <section class="panel policy chain" aria-labelledby="policy-title">
+      <div>
+        <h2 id="policy-title">Chain approval is {{if .Policy.Enabled}}on{{else}}off{{end}}</h2>
+        {{if .Policy.Enabled}}
+        <p>Only approved chains can sync. This stays on even if the admin interface is disabled.</p>
+        {{else}}
+        <p>Any authenticated chain can sync, including previously revoked chains. Enabling approval will pause unapproved chains and enforce saved decisions.</p>
+        {{end}}
+      </div>
+      <form action="/policy" method="post">
+        <input type="hidden" name="generation" value="{{.Policy.Generation}}">
+        <input type="hidden" name="csrf" value="{{.PolicyToken}}">
+        {{if .Policy.Enabled}}<button class="danger" type="submit" name="action" value="disable">Disable approval</button>
+        {{else}}<button class="primary" type="submit" name="action" value="enable">Enable approval</button>{{end}}
+      </form>
+    </section>
+    {{if .Policy.Enabled}}
     <details class="panel"><summary><span aria-hidden="true">&#9432;</span> Where do I find my Brave Sync Username?</summary>
       <p>On desktop or Android, enter <strong>brave://sync-internals/</strong> in Brave's address bar.
       On the About tab, find <strong>Identity &rarr; Username</strong> (not Client ID).
@@ -241,12 +299,12 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
         <p class="warning" role="alert">Pending capacity reached. New chains cannot be listed until you review a request or one expires.</p>
         {{end}}
       </header>
-      {{if .Pending}}{{template "rows" (rows .Pending .Token)}}
+      {{if .Pending}}{{template "rows" (rows .Pending .)}}
       {{else}}<p class="empty">No pending chains.</p>{{end}}
     </section>
     <section class="panel group" aria-labelledby="approved-title">
       <header><h2 id="approved-title">Approved</h2></header>
-      {{if .Approved}}{{template "rows" (rows .Approved .Token)}}
+      {{if .Approved}}{{template "rows" (rows .Approved .)}}
       {{else}}<p class="empty">No approved chains.</p>{{end}}
     </section>
     <section class="panel group" aria-labelledby="revoked-title">
@@ -264,7 +322,7 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
         </select>
         <button type="submit">Apply</button>
       </form>
-      {{if .Revoked}}{{template "rows" (rows .Revoked .Token)}}
+      {{if .Revoked}}{{template "rows" (rows .Revoked .)}}
       {{else}}<p class="empty">No revoked chains in this window.</p>{{end}}
     </section>
     {{if .Undated}}
@@ -273,8 +331,9 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
         <h2 id="undated-title">Undated revocations</h2>
         <p>These chains were revoked by an older version that did not record revocation dates. They appear outside the selected window because their dates are unknown.</p>
       </header>
-      {{template "rows" (rows .Undated .Token)}}
+      {{template "rows" (rows .Undated .)}}
     </section>
+    {{end}}
     {{end}}
   </main>
 </body>
@@ -304,7 +363,8 @@ var chainReviewPage = template.Must(template.New("review").Funcs(template.FuncMa
     <form class="actions" action="/" method="post">
       <input type="hidden" name="id" value="{{.ID}}">
       <input type="hidden" name="generation" value="{{.Generation}}">
-      <input type="hidden" name="csrf" value="{{call $.Token (decisionPurpose .ID .Generation)}}">
+      <input type="hidden" name="csrf" value="{{call $.Token (decisionPurpose .ID .Generation $.Policy)}}">
+      <input type="hidden" name="policy" value="{{$.Policy}}">
       {{if $canApprove}}<button class="primary" type="submit" name="action" value="approve">{{if eq .Status "revoked"}}Restore access{{else}}Approve chain{{end}}</button>{{end}}
       {{if $canRevoke}}<button class="danger" type="submit" name="action" value="revoke">{{if eq .Status "pending"}}Reject chain{{else}}Revoke access{{end}}</button>{{end}}
     </form>

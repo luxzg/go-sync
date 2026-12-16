@@ -5,6 +5,14 @@
 sync-lite
 /dist/
 /.agent-tests/
+/.release-keys/
+/.release-vm/
+*.key
+*.pem
+*.p12
+release.pass
+__pycache__/
+.venv/
 .codex/
 .agents/
 

@@ -93,6 +93,14 @@ references are read-only guidance.
 
 ## Workflow And Safety
 
+- **Private signing material: do not open, list, search, copy or print
+  `.release-keys/` or the separate passphrase file.** Never include them
+  in Git, fixtures, logs, screenshots or archives. Only the bounded release
+  signing helper may access these files for authorized signing operations.
+  Use the published public verification key or its fingerprint for checks.
+  Never replace or regenerate existing keys automatically. VM tests must use
+  disposable signing material, never the release key.
+
 - Use permanent reviewable helpers for environment setup, pipelines, command
   chaining, interpreter flags, timeout wrappers and repeated network probes.
   Approval requests use the bare helper entry point and that same prefix; once
@@ -193,9 +201,17 @@ references are read-only guidance.
   historical per-finding commits; do not rewrite or squash their evidence.
 
 - Version `0.6.1`, dated 2026-12-13, is the security and compatibility patch
-  for 0.6. The operator reported deploying 0.6, not 0.6.1. Preserve the local
+  for 0.6. The operator reported deploying 0.6.1 with approval enabled. Preserve the local
   clear payload guard, per-decision generation, backup validation, paging and
   key spelling checks on upstream updates. Documentation-only updates do not bump version.
+- The 0.7 series is in prerelease testing. Keep stable 0.6.1 until explicit
+  promotion approval. See [alpha notes](RELEASE_NOTES_0.7-alpha.1.md).
+  Preserve opt-in administration independent from persisted chain policy;
+  never implicitly open a protected installation. Web maintenance requires
+  explicit permission. No background GitHub traffic. Keep CLI parity and
+  use the same local worker, signed static amd64 packages and verified
+  backups. Never silently restore a database. For 0.7+ use the separate
+  `sign` step after `build` and before `verify` and publication.
 - The 0.6 alphas used increasing `0.6-alpha.N` tags, x86-64-only packages,
   and were never marked latest. Stable 0.6 restores the full 0.5 target matrix.
   Keep review off by default. When on, require chain admission after upstream

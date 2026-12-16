@@ -30,7 +30,7 @@ import (
 
 const (
 	payloadLimit10MB = 10 * 1024 * 1024
-	version          = "0.6.1"
+	version          = "0.7-alpha.1"
 )
 
 func main() {
@@ -93,7 +93,15 @@ func runServer() error {
 
 	c := cache.NewCache(NewMemoryRedis())
 
-	tracker := newHandlerTracker(syncRoutes(newCommandHandler(c, db, admin != nil)))
+	ctx := context.Background()
+	if err := db.initConfiguredChainReview(ctx, admin != nil); err != nil {
+		return errors.Join(fmt.Errorf("init chain review: %w", err), db.Close())
+	}
+	protected, err := db.reviewEnabled(ctx)
+	if err != nil {
+		return errors.Join(fmt.Errorf("load chain review: %w", err), db.Close())
+	}
+	tracker := newHandlerTracker(syncRoutes(newCommandHandler(c, db, admin != nil || protected)))
 	srv := newHTTPServer(listenAddr, tracker)
 	if tlsCertFile != "" {
 		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{certificate}}
@@ -108,13 +116,10 @@ func runServer() error {
 		if err != nil {
 			return errors.Join(fmt.Errorf("admin listen: %w", err), db.Close())
 		}
-		if err := db.initChainReview(context.Background()); err != nil {
-			return errors.Join(fmt.Errorf("init chain review: %w", err), listener.Close(), db.Close())
-		}
 		adminServer = newHTTPServer(admin.addr, tracker.track(admin.handler(db)))
 		adminServer.MaxHeaderBytes = 8192
 		adminServer.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}
-		log.Printf("chain review enabled; admin listening on %s with HTTPS", admin.addr)
+		log.Printf("admin listening on %s with HTTPS; chain review: %t", admin.addr, protected)
 		go func() { serveErr <- adminServer.ServeTLS(listener, "", "") }()
 	}
 	go func() {
@@ -207,7 +212,15 @@ func newCommandHandler(c *cache.Cache, db *SQLiteStore, review bool) http.Handle
 			return
 		}
 		if review {
-			allowed, err := db.admitChain(r.Context(), clientID)
+			policy, err := db.reviewPolicy(r.Context())
+			allowed := false
+			if err == nil {
+				if policy.Enabled {
+					allowed, err = db.admitChain(r.Context(), clientID)
+				} else {
+					allowed = true
+				}
+			}
 			if err != nil && r.Context().Err() == nil {
 				now, previous := time.Now().Unix(), lastAdmissionError.Load()
 				if now-previous >= 60 && lastAdmissionError.CompareAndSwap(previous, now) {

@@ -15,7 +15,7 @@ chapter is authoritative for the tested server layout and Brave base URLs.
 | [MANUAL_TESTING.md](MANUAL_TESTING.md) | Operator procedure and success criteria, not proof it has been run |
 | [MAINTENANCE.md](MAINTENANCE.md), [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) | Dated versions, findings, implementation and validation evidence |
 | [CHANGELOG.md](CHANGELOG.md), [FINISHED_TASKS.md](FINISHED_TASKS.md) | Timeline and completed/deferred decisions; older branch/status statements remain historical |
-| [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
+| [0.7 preview](RELEASE_NOTES_0.7-alpha.1.md), [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
 
 Later explicit decisions supersede older plans, not the historical record itself.
 The November master integration supersedes earlier candidate-branch instructions.
@@ -27,7 +27,7 @@ the service from an old prompt or treat an early proposed layout as implemented.
 ## Architecture And Decisions
 
 This is a Go HTTP/HTTPS adapter around Brave's existing sync engine, with a
-separate optional server-rendered chain review UI. Parent auth, command, cache, datastore and generated protobuf packages
+separate optional server-rendered admin UI. Parent auth, command, cache, datastore and generated protobuf packages
 are reused at build time through the local parent-module replacement. Keep the
 whole fork for source builds; a compiled binary does not load parent Go files
 at runtime. A rewrite or dependency-minimization fork of that logic was deferred
@@ -56,6 +56,14 @@ The normal request path is:
 | `client_item_counts` | Approximate normal/rolling History quota state; not a delivery ledger |
 | `sync_clocks` (added in 0.4) | Durable per-chain/type writer watermark, committed with entity changes |
 | `chain_review` (opt-in) | Pending, approved and revoked chains. Decisions compare the generation shown in the form against the current row. |
+| `chain_review_settings` (0.7, opt-in) | One persistent approval flag and generation. Losing a saved row blocks startup rather than silently opening access. |
+
+The optional About page sends fixed operations over a local Unix socket.
+A systemd socket-activated process checks the caller, permission, plan and
+publisher signature before replacement. Root-only job state lives separately
+in `/var/lib/sync-lite-maintenance/`, not in the service-writable database.
+No SSH, sudoers change, remote command or arbitrary download URL is needed.
+The privileged helper is not part of the Brave command path.
 
 The main incremental lookup follows `(client_id, data_type, mtime)`. Scalar
 progress markers select timestamps strictly greater than the client's marker,
@@ -86,15 +94,15 @@ an integration boundary.
 
 ## Continuing Development
 
-### Development Continuation / Last Working Context - 2026-12-13
+### Development Continuation / Last Working Context - 2026-12-16
 
-**Last worked on:** Hardened sync requests, chain approvals, paging and
-backup-first updates for 0.6.1 without patching the parent.
-**Where we stopped:** The operator is running 0.6. Historical token limits
-remain accepted. Synthetic checks are not a production upgrade.
-**Intended next steps:** Verify the release state before offering the operator
-a backup-first update. MIPS hardware feedback remains pending.
-See [release notes](RELEASE_NOTES_0.6.1.md), [manual checks](MANUAL_TESTING.md), and [TODO](TODO.md).
+**Last worked on:** Signed first install, adoption and on-demand CLI/LAN
+updates. Approval policy is independent of the admin listener.
+**Where we stopped:** 0.7-alpha.1 is the testing line. The operator reported
+running 0.6.1 with existing approval and two-way tab visibility.
+**Intended next steps:** Verify the public release path and subsequent
+signed update on a disposable standard host. Ask for field feedback before
+stable promotion. See [preview](README.md#signed-installer-preview) and [TODO](TODO.md).
 
 Start a new pass by reading the current docs and checking Git state. Preserve
 unrelated changes, identify the requested mode/scope, and choose the bounded
@@ -312,6 +320,18 @@ settings. The `sqlite_cgo` tag intentionally fails when CGO is disabled. Both
 drivers must pass the suite after future storage changes. Keep modernc's libc
 pin aligned with the exact version required by the selected modernc release.
 
+## Disposable Update Tests
+
+From `sync-lite/`, use `./scripts/test-release-vm.py check`, then
+`prepare` (download/checksum a pinned Debian 12 image), `fixtures`
+(offline static builds with temporary test-only signing keys), then `test`.
+The helper uses disposable overlays, guest-only TLS and SSH credentials,
+an isolated release mirror and loopback SSH. No production service or
+browser state is used. It needs QEMU, genisoimage, OpenSSH, curl, OpenSSL,
+binutils and cached Go modules. KVM is preferred. The second version is
+a test overlay only; it is not a published release. Keep all VM inputs
+ignored and disposable. Changing the release version needs a fixture review.
+
 ## Release Artifact Preparation
 
 Run from a clean, committed `master` checkout:
@@ -319,8 +339,18 @@ Run from a clean, committed `master` checkout:
 ```bash
 ./scripts/release-artifacts.sh test
 ./scripts/release-artifacts.sh build
+./scripts/release-artifacts.sh sign  # 0.7+ release maintainer only
 ./scripts/release-artifacts.sh verify
 ```
+
+For 0.7+, `build` produces unsigned outputs. Only the release maintainer
+uses `sign`; `verify` checks the pinned public fingerprint, detached
+signatures and exact installer contents without needing a private key.
+Keep signing credentials and independent offline backups private. The
+one-time `keygen` mode is not a routine build step. Do not regenerate keys
+or change the trust pin for a build failure. A new key requires a reviewed
+trust transition. Only the static amd64 installer and its release manifest
+are signed, not the experimental package or the entire GitHub asset list.
 
 With no arguments the helper prints usage only. These are fixed modes, not an
 arbitrary command or database wrapper. It selects `~/sdk/go1.27.5/bin/go` and the
@@ -374,6 +404,7 @@ that its successor is public. It preserves the old Git tag and stable release.
 ./scripts/github-release.py draft
 ./scripts/github-release.py verify
 ./scripts/github-release.py publish
+./scripts/github-release.py roundtrip  # 0.7+; anonymous download and verification, not installation
 ```
 
 `check` reads the repository and release state. `push-tag` creates the annotated
@@ -414,7 +445,7 @@ Sanitized `.env.example` templates remain tracked.
   rollback compatibility, and back up consistent real state before deployment.
 - The operator approved the existing chain and saw history sync on alpha.2,
   then approved alpha.3 for [stable 0.6](RELEASE_NOTES_0.6.md) and reported
-  deploying 0.6. No operator deployment of 0.6.1 is assumed. Docs-only changes keep the version.
+  deploying 0.6, then 0.6.1 with approval intact. Docs-only changes keep the version.
   Prepend dated changelog entries with time and timezone. Review intended changes
   with `git diff --check` and `git status --short`. Standing user authorization
   covers committing and pushing completed authorized passes unless explicitly

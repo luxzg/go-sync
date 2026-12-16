@@ -102,6 +102,22 @@ func TestChainReviewProtocolLifecycle(t *testing.T) {
 	change(store, id, "revoke")
 	check("/command/", owner, commit, 503)
 	check("/v2/command/", owner, body, 503)
+	toggle := func(enabled bool) {
+		t.Helper()
+		policy, err := store.reviewPolicy(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.setReviewEnabled(ctx, policy.Generation, enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	toggle(false)
+	check("/command/", owner, body, 200)
+	toggle(true)
+	check("/v2/command/", owner, body, 503)
+	reviewTestExec(t, store, "DELETE FROM chain_review_settings")
+	check("/command/", owner, body, 503)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -110,11 +126,11 @@ func TestChainReviewProtocolLifecycle(t *testing.T) {
 
 func reviewTestDecisionForm(t *testing.T, page, id string) url.Values {
 	t.Helper()
-	fields := regexp.MustCompile(`name="id" value="` + regexp.QuoteMeta(id) + `"[^>]*>\s*<input[^>]*name="generation" value="([a-f0-9]{32})"[^>]*>\s*<input[^>]*name="csrf" value="([a-f0-9]{64})"`).FindStringSubmatch(page)
-	if len(fields) != 3 {
+	fields := regexp.MustCompile(`name="id" value="` + regexp.QuoteMeta(id) + `"[^>]*>\s*<input[^>]*name="generation" value="([a-f0-9]{32})"[^>]*>\s*<input[^>]*name="csrf" value="([a-f0-9]{64})"[^>]*>\s*<input[^>]*name="policy" value="([a-f0-9]{32})"`).FindStringSubmatch(page)
+	if len(fields) != 4 {
 		t.Fatal("missing generation-bound decision form")
 	}
-	return url.Values{"id": {id}, "generation": {fields[1]}, "csrf": {fields[2]}}
+	return url.Values{"id": {id}, "generation": {fields[1]}, "csrf": {fields[2]}, "policy": {fields[3]}}
 }
 
 func TestChainAdminStaleDecisionForms(t *testing.T) {
@@ -184,6 +200,8 @@ func reviewTestOperator(t *testing.T) func(*SQLiteStore, string, string) {
 		t.Fatal(err)
 	}
 	t.Setenv("CHAIN_REVIEW", "1")
+	t.Setenv("ADMIN_UI", "1")
+	t.Setenv("ADMIN_WEB_UPDATES", "0")
 	t.Setenv("CHAIN_ADMIN_ADDR", "192.168.10.1:8296")
 	t.Setenv("CHAIN_ADMIN_HOST", "admin.example.invalid")
 	t.Setenv("CHAIN_ADMIN_PASSWORD_HASH", strings.TrimSpace(encoded.String()))

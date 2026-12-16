@@ -2,15 +2,12 @@
 """Install or update a standard Debian/Ubuntu sync-lite deployment."""
 
 from contextlib import closing, contextmanager
-import fcntl
 import hashlib
 import os
 from pathlib import Path
 import platform
-import pwd
 import re
 import shutil
-import signal
 import sqlite3
 import stat
 import subprocess
@@ -69,40 +66,6 @@ def installed_version(operator):
     match = re.fullmatch(rf"sync-lite ({VERSION}) \(sqlite: modernc; linux/amd64; go[^\s]+\)", identity)
     require(match, "Expected the existing static Linux amd64 modernc deployment")
     return match[1]
-
-
-def stage(operator, temporary, version):
-    prefix = f"sync-lite-{version}-linux-amd64"
-    archive = temporary / (prefix + ".tar.gz")
-    sums = temporary / "SHA256SUMS.downloads"
-    base = f"https://github.com/luxzg/go-sync/releases/download/v{version}"
-    for asset, limit in ((archive, 128 * 1024**2), (sums, 32 * 1024)):
-        with asset.open("xb") as output:
-            as_operator(operator, "/usr/bin/curl", "--disable", "--proto", "=https", "--proto-redir", "=https",
-                        "--fail", "--silent", "--show-error", "--location", "--connect-timeout", "15",
-                        "--max-time", "180", "--max-filesize", str(limit), "--", f"{base}/{asset.name}",
-                        output=output, timeout=190)
-    hashes = [fields[0] for line in sums.read_text(encoding="ascii").splitlines()
-              if len(fields := line.split()) == 2 and fields[1] == archive.name]
-    require(len(hashes) == 1 and re.fullmatch(r"[a-f0-9]{64}", hashes[0]), "Missing/invalid archive checksum")
-    hasher = hashlib.sha256()
-    with archive.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024**2), b""):
-            hasher.update(chunk)
-    require(hasher.hexdigest() == hashes[0], "Archive checksum mismatch")
-    archive.chmod(0o644)
-    for member in ("sync-lite", "deploy/sync-lite.service.example"):
-        destination = temporary / Path(member).name
-        with destination.open("xb") as output:
-            as_operator(operator, "/usr/bin/tar", "-xOzf", str(archive), "--", f"{prefix}/{member}", output=output)
-        require(destination.stat().st_size, f"Empty archive member: {member}")
-    binary = temporary / "sync-lite"
-    binary.chmod(0o755)
-    identity = as_operator(operator, str(binary), "--version").strip()
-    require(re.fullmatch(rf"sync-lite {re.escape(version)} \(sqlite: modernc; linux/amd64; go[^\s]+\)", identity),
-            "Downloaded binary does not match the requested version and platform")
-    print(f"Verified release: {identity}", flush=True)
-    return binary
 
 
 def running_pid():
@@ -260,7 +223,7 @@ def verify_sqlite(backup):
             raise ValueError("Cannot verify SQLite backup; do not use this backup") from None
 
 
-def backup_and_update(candidate, version):
+def backup_and_update(candidate, version, *, activate=None, progress=None):
     check_update_layout()
     secure_root_path(BACKUPS.parent)
     BACKUPS.mkdir(mode=0o700, exist_ok=True)
@@ -274,10 +237,15 @@ def backup_and_update(candidate, version):
     backup = Path(tempfile.mkdtemp(prefix=f"pre-{version}.", dir=BACKUPS))
     incomplete = backup / "INCOMPLETE"
     incomplete.touch(exist_ok=False)
-    print(f"Backup directory: {backup}", flush=True)
+    if progress:
+        progress("stopping", backup)
+    else:
+        print(f"Backup directory: {backup}", flush=True)
     with maintenance_guard() as guard:
         run("systemctl", "stop", SERVICE, timeout=60)
         check_stopped(guard)
+        if progress:
+            progress("backing_up", backup)
         before = backup_digests(STATE, CONFIG, BIN)
         for source, name in ((STATE, "state"), (CONFIG, "config"), (BIN, "sync-lite-previous")):
             check_stopped(guard)
@@ -290,15 +258,23 @@ def backup_and_update(candidate, version):
         require(backup_digests(STATE, CONFIG, BIN) == before, "Source changed; do not use this backup")
         check_stopped(guard)
         incomplete.unlink()
-        print("Backup complete", flush=True)
+        if progress:
+            progress("installing", backup)
+        else:
+            print("Backup complete", flush=True)
         install_binary(candidate)
+        if activate:
+            activate(backup)
+        if progress:
+            progress("restarting", backup)
     run("systemctl", "start", SERVICE, timeout=60)
     return backup
 
 
-def fresh_install(candidate):
+def fresh_install(candidate, options=None, activate=None):
     check_fresh_install()
-    with candidate.with_name("sync-lite.service.example").open("rb") as source:
+    template = candidate.parent / ("deploy/sync-lite.service.example" if options else "sync-lite.service.example")
+    with template.open("rb") as source:
         unit_bytes = source.read(8192)
     require(hashlib.sha256(unit_bytes).hexdigest() == UNIT_SHA256,
             "Unrecognized systemd unit; review the release and operator helper")
@@ -306,80 +282,49 @@ def fresh_install(candidate):
         "--shell", "/usr/sbin/nologin", "sync-lite")
     run("install", "-d", "-m", "0700", "-o", "sync-lite", "-g", "sync-lite", str(STATE))
     CONFIG.mkdir(mode=0o700)
-    with ENV_FILE.open("x", encoding="ascii") as config:
-        config.write("LISTEN_ADDR=127.0.0.1:8295\nSQLITE_PATH=/var/lib/sync-lite/sync-lite.db\n")
+    values = options["config"] if options else b"LISTEN_ADDR=127.0.0.1:8295\nSQLITE_PATH=/var/lib/sync-lite/sync-lite.db\n"
+    with ENV_FILE.open("xb") as config:
+        config.write(values)
     install_binary(candidate)
     with UNIT.open("xb") as unit:
         unit.write(unit_bytes)
     UNIT.chmod(0o644)
     run("systemctl", "daemon-reload", timeout=60)
+    if activate:
+        activate(None)
+    if options and not options["start"]:
+        return
+    for line in values.decode("ascii").splitlines():
+        if line.startswith(("TLS_KEY_FILE=", "TLS_CERT_FILE=")):
+            as_operator("sync-lite", "/usr/bin/test", "-r", line.partition("=")[2])
     run("systemctl", "enable", "--now", SERVICE, timeout=60)
-
-
-def interrupt_update(signum, frame):
-    if signum == signal.SIGALRM:
-        raise TimeoutError("Update exceeded the 30-minute maintenance limit")
-    raise InterruptedError("Update interrupted")
 
 
 def main(args):
     if not args or args == ["--help"]:
-        print("Usage: sudo /usr/local/sbin/sync-lite-admin {install|update} vMAJOR.MINOR[.PATCH][-alpha.N]")
-        print("Fresh install listens only on 127.0.0.1:8295. Updates back up state before replacing the binary.")
+        print("sync-lite-admin status | check | update [vVERSION] | channel stable|testing | recover")
         return
-    require(len(args) == 2 and args[0] in {"install", "update"} and len(args[1]) <= 24
-            and re.fullmatch(rf"v{VERSION}", args[1]), "Specify install or update and an explicit release tag")
-    require(os.geteuid() == 0 and os.environ.get("SUDO_UID", "").isdecimal() and int(os.environ["SUDO_UID"]) > 0,
-            "Run using sudo from your normal administrator account, not directly as root")
-    secure_root_path(Path(os.path.abspath(__file__)))
-    require(sys.version_info >= (3, 10), "Python 3.10 or later is required")
+    require(__name__ != "__main__", "Use the signed installer, not the standalone source file")
+    if args[0] == "update" and len(args) > 1:
+        require(len(args) == 2 and len(args[1]) <= 32 and re.fullmatch("v" + VERSION, args[1]),
+                "Expected an explicit release tag")
+    require(os.geteuid() == 0, "Run this command with sudo")
+    require(sys.version_info >= (3, 10), "Python 3.10+ required")
     require(platform.system() == "Linux" and platform.machine() == "x86_64", "Only Linux x86-64 is supported")
-    os_info = platform.freedesktop_os_release()
-    require(os_info.get("ID") in {"debian", "ubuntu"}, "Only Debian/Ubuntu is supported")
-    operator = pwd.getpwuid(int(os.environ["SUDO_UID"])).pw_name
+    require(platform.freedesktop_os_release().get("ID") in {"debian","ubuntu"}, "Only Debian/Ubuntu supported")
     os.umask(0o077)
     for directory in (BIN.parent, UNIT.parent, CONFIG.parent, STATE.parent):
         secure_root_path(directory)
-    with os.fdopen(os.open("/run/sync-lite-admin.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        mode, version = args[0], args[1][1:]
-        if mode == "update":
-            check_update_layout()
-            current = installed_version(operator)
-            if version_key(current) == version_key(version):
-                print(f"sync-lite {current} is already running. No changes made.")
-                return
-            require(version_key(current) < version_key(version), "Refusing to downgrade")
-        else:
-            check_fresh_install()
-        with tempfile.TemporaryDirectory(prefix="sync-lite-admin-", dir="/var/tmp") as directory:
-            temporary = Path(directory)
-            temporary.chmod(0o755)
-            candidate = stage(operator, temporary, version)
-            if mode == "update":
-                # Bound the whole maintenance phase as well as individual commands.
-                # Allow termination to unwind the guard, without automatic recovery.
-                for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
-                    signal.signal(sig, interrupt_update)
-                signal.alarm(30 * 60)
-                try:
-                    backup_and_update(candidate, version)
-                finally:
-                    signal.alarm(0)
-            else:
-                fresh_install(candidate)
-        pid = running_pid()
-        time.sleep(3)
-        require(running_pid() == pid, "Service did not stay running after startup")
-        print(f"sync-lite {version} is running (PID {pid}).")
-        if mode == "install":
-            print(f"Local URL: http://localhost:8295/ . Configure HTTPS manually before remote use.")
+    import sync_lite_maintenance
+    sync_lite_maintenance.execute(sys.modules[__name__], args)
+
+
+def entry(args=None):
+    try:
+        main(sys.argv[1:] if args is None else args)
+    except (OSError, KeyError, ValueError, EOFError, subprocess.SubprocessError) as error:
+        sys.exit(f"Maintenance stopped: {error}. Inspect status before retrying; no database was restored.")
 
 
 if __name__ == "__main__":
-    try:
-        main(sys.argv[1:])
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
-        print(f"sync-lite admin: {error}", file=sys.stderr)
-        print("If the service was stopped, check its state and any printed backup path before proceeding.", file=sys.stderr)
-        sys.exit(1)
+    entry()

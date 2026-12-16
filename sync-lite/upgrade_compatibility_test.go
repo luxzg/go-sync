@@ -200,7 +200,7 @@ func fixtureSnapshot(t *testing.T, ctx context.Context, db *sql.DB, skipReview b
 		`SELECT * FROM client_item_counts ORDER BY client_id`,
 	}
 	if skipReview {
-		queries[0] = strings.Replace(queries[0], " ORDER BY", " AND name NOT IN ('chain_review','idx_chain_review_pending') ORDER BY", 1)
+		queries[0] = strings.Replace(queries[0], " ORDER BY", " AND name NOT IN ('chain_review','idx_chain_review_pending','chain_review_settings') ORDER BY", 1)
 	}
 	all := make([][][]any, 0, len(queries))
 	for _, query := range queries {

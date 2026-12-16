@@ -1,14 +1,12 @@
 """Exercise the operator helper without root, a network, or a live service."""
 
-import hashlib
 import importlib.util
-import io
+import sys
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
-import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +16,8 @@ SPEC = importlib.util.spec_from_file_location(
 )
 admin = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(admin)
+with patch.object(sys, "path", [str(Path(SPEC.origin).parent), *sys.path]):
+    import sync_lite_maintenance as maintenance
 UNIT_BYTES = (Path(__file__).resolve().parents[1] / "deploy/sync-lite.service.example").read_bytes()
 
 
@@ -42,41 +42,16 @@ def stopped_fixture(root, state, wal):
 
 
 class AdminTests(unittest.TestCase):
-    def test_artifact_must_match_checksum_and_exact_target(self):
-        buffer = io.BytesIO()
-        package = "sync-lite-0.5-linux-amd64"
-        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-            for name in ("sync-lite", "deploy/sync-lite.service.example"):
-                member = tarfile.TarInfo(f"{package}/{name}")
-                member.size = len(name)
-                archive.addfile(member, io.BytesIO(name.encode()))
-        payload = buffer.getvalue()
-        identity = "sync-lite 0.5 (sqlite: modernc; linux/amd64; go1.27.4)"
-
-        for error in (None, "checksum", "identity"):
-            with self.subTest(error=error), tempfile.TemporaryDirectory() as temporary:
-                path = Path(temporary)
-
-                def operator(user, executable, *args, **kwargs):
-                    self.assertEqual(user, "fixture-user")
-                    if executable == "/usr/bin/curl":
-                        digest = "0" * 64 if error == "checksum" else hashlib.sha256(payload).hexdigest()
-                        contents = payload if args[-1].endswith(".tar.gz") else f"{digest}  {package}.tar.gz\n".encode()
-                        kwargs["output"].write(contents)
-                    elif executable == "/usr/bin/tar":
-                        self.assertNotEqual(error, "checksum", "must verify before unpacking")
-                        self.assertEqual((path / (package + ".tar.gz")).stat().st_mode & 0o777, 0o644)
-                        subprocess.run([executable, *args], stdout=kwargs["output"], check=True)
-                    else:
-                        self.assertEqual((executable, args), (str(path / "sync-lite"), ("--version",)))
-                        return identity.replace("amd64", "arm64") if error == "identity" else identity
-
-                with patch.object(admin, "as_operator", side_effect=operator):
-                    if error:
-                        with self.assertRaises(ValueError):
-                            admin.stage("fixture-user", path, "0.5")
-                    else:
-                        self.assertEqual(admin.stage("fixture-user", path, "0.5").read_bytes(), b"sync-lite")
+    def test_unsigned_legacy_target_never_staged(self):
+        state = {"channel": "stable", "candidate": {"id": "stale"}}
+        with (patch.object(maintenance, "check_installation", return_value="0.7"),
+              patch.object(maintenance, "save"),
+              patch.object(maintenance.delivery, "discover", side_effect=maintenance.delivery.NoSignedRelease),
+              patch.object(maintenance.delivery, "fetch") as fetch):
+            with self.assertRaises(maintenance.delivery.NoSignedRelease):
+                maintenance.check(admin, state, "v0.6.1")
+            self.assertNotIn("candidate", state)
+            fetch.assert_not_called()
 
     def test_update_refuses_unbacked_database_paths(self):
         db = Path("/var/lib/sync-lite/sync-lite.db")

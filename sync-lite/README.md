@@ -2,10 +2,13 @@
 
 Minimal Brave Sync server implementation for small self-hosted setups.
 
-**Version 0.6.1** hardens sync requests, chain approvals and backup-first
+**Stable version 0.6.1** hardens sync requests, chain approvals and backup-first
 updates. [Chain review](#optional-chain-review) remains optional and off by
 default. No browser reset, new chain or reapproval is required. See the
 [release notes](RELEASE_NOTES_0.6.1.md) and [changelog](CHANGELOG.md).
+
+**Testing 0.7-alpha.1?** Use the [signed installer preview](#signed-installer-preview)
+for first install, adoption and manual updates from the LAN admin page or CLI.
 
 This is a fork of https://github.com/brave/go-sync.
 All custom modifications are contained within `/sync-lite/`; official upstream
@@ -16,7 +19,98 @@ Supported server target: **Debian/Ubuntu Linux x86-64**. Other Linux builds are
 available for community testing. See the [download table](#download-a-release)
 and [experimental MIPS build option](#experimental-mips-build).
 
+## Signed Installer Preview
+
+**0.7-alpha.1 is for testing.** For stable 0.6.1 use the instructions below.
+The preview manages the static modernc build only, on Debian/Ubuntu x86-64
+with systemd, Python 3.10+, OpenSSL 3 and CA certificates. Use a disposable
+host first. Keep both ports private. No Go, GitHub account or Docker required.
+
+### First Install Or Adoption
+
+Use this once for a new server or a standard, running 0.5, 0.6 or 0.6.1
+installation. Keep an independent consistent backup first. Do not mix this
+installer with the older single-file helper, replace just the binary, or
+restore a database over newer writes. Custom layouts and other targets
+should stay on the manual path.
+
+Download the [three installer files](https://github.com/luxzg/go-sync/releases/tag/v0.7-alpha.1)
+into an empty folder. Before trusting them, confirm the SHA-256 of the public
+PEM through a trusted channel independent of the download. The expected
+fingerprint is `9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628`.
+Never replace an existing trust key just because a download says to.
+
+```bash
+(
+  set -eu
+  base=https://github.com/luxzg/go-sync/releases/download/v0.7-alpha.1
+  app=sync-lite-install-linux-amd64.pyz
+  for f in release.pub "$app" "$app.sig"; do
+    curl -fL --proto '=https' --proto-redir '=https' -o "$f" "$base/$f"
+  done
+  trust=/etc/sync-lite-trust
+  work=$(sudo mktemp -d /var/tmp/sync-lite-install.XXXXXXXX)
+  sudo install -m 0600 release.pub "$app" "$app.sig" "$work/"
+  echo "9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628  $work/release.pub" | sudo sha256sum -c -
+  sudo openssl pkeyutl -verify -rawin -pubin -inkey "$work/release.pub" \
+    -in "$work/$app" -sigfile "$work/$app.sig"
+  if sudo test -e "$trust"; then
+    sudo cmp "$work/release.pub" "$trust/release.pub"
+  else
+    sudo mkdir -m 0755 "$trust"
+    sudo install -m 0644 "$work/release.pub" "$trust/release.pub"
+  fi
+  sudo /usr/bin/python3 -I "$work/$app"
+  sudo rm -- "$work/release.pub" "$work/$app" "$work/$app.sig"
+  sudo rmdir "$work"
+)
+```
+
+On a fresh install, choose whether to enable the admin UI and web updates.
+For HTTPS, provide a matching certificate and key accessible to the service
+user. If configuring TLS later, finish the environment file, start the unit
+as prompted, then run `sudo /usr/local/sbin/sync-lite-admin recover`.
+Local HTTP is for loopback testing only. Follow [Brave setup](#7-configure-brave-sync-url).
+
+Adoption stops the service, verifies a backup, installs the signed server
+and maintenance helper, and restarts. Existing approval decisions and sync
+data stay in place. If legacy review is on, the installer asks whether to
+allow web updates. Keep your existing browser settings and chain.
+
+### Later Updates
+
+Open **About & Updates** in the LAN admin UI. Choose **Check for updates**,
+review the version and checksum, then confirm within ten minutes. Sync briefly
+stops during backup and replacement. If disconnected, sign in again and check
+the job result before retrying. Opening About reads local status only.
+Only explicit checks and updates contact GitHub; there is no timer.
+
+With or without the admin UI, these commands use the same local update service:
+
+```bash
+sudo /usr/local/sbin/sync-lite-admin status
+sudo /usr/local/sbin/sync-lite-admin check
+sudo /usr/local/sbin/sync-lite-admin update
+```
+
+The stable channel skips prereleases. To test later alphas, first run
+`sudo /usr/local/sbin/sync-lite-admin channel testing`. Switch back with
+`channel stable`; this never downgrades the server. An explicit
+`update vVERSION` must also match the channel. The worker verifies the
+signature and exact package before stopping sync. Check status and
+[verify sync](MANUAL_TESTING.md) after restart.
+
+If interrupted, inspect status, `systemctl status sync-lite` and the backup
+path. Keep all backups in `/var/backups/sync-lite/` private; no automatic
+pruning. Never rely on one marked `INCOMPLETE`. After correcting the cause,
+`sudo /usr/local/sbin/sync-lite-admin recover` only reconciles an already
+running, matching build. It never restores SQLite, retries an install or
+guesses at a partial replacement. A mixed installation needs manual repair.
+
 ## Download A Release
+
+The following instructions target stable 0.6.1. For the testing channel,
+use the [signed installer](#signed-installer-preview) instead.
 
 Get the archive and `SHA256SUMS.downloads` from the
 [GitHub release](https://github.com/luxzg/go-sync/releases/tag/v0.6.1).
@@ -50,6 +144,8 @@ staged binary. Use that path in the [install](#deploy-on-debianubuntu-start-to-e
 or [backup-first update](#upgrade-to-061) steps.
 
 ### Install Or Update With One Command
+
+**Stable 0.6.1 only.** Do not run these commands on a managed 0.7 installation.
 
 For the standard Debian/Ubuntu x86-64 systemd layout, the optional operator
 helper uses the existing tagged binary releases. It needs Python 3.10+ and
@@ -118,8 +214,7 @@ Upstream repository changes are reviewed separately from release tags. See the
 
 ## Version
 - Stable version: `0.6.1` (2026-12-13).
-- Operator verified existing-chain history sync on alpha.2 and approved
-  the alpha.3 admin UI for promotion to stable. See [field results](#validation-results-real-device-testing).
+- Development: [0.7-alpha.1](RELEASE_NOTES_0.7-alpha.1.md). See [field results](#validation-results-real-device-testing).
 
 Documentation updates do not change the binary version. Minor versions count upward as
 integers, so `0.9` is followed by `0.10`.
@@ -171,6 +266,7 @@ backends and versioned binary/source archives with:
 
 ```bash
 ./scripts/release-artifacts.sh build
+./scripts/release-artifacts.sh sign  # 0.7+ release maintainer only
 ./scripts/release-artifacts.sh verify
 ```
 
@@ -184,9 +280,9 @@ and effects. The output set is:
 - `dist/sync-lite-linux-amd64`: preferred static modernc binary.
 - `dist/sync-lite-linux-amd64-cgo`: optional mattn binary, requiring compatible
   system libraries; inspect its `.runtime.txt` report before using it elsewhere.
-- `dist/sync-lite-0.6.1-linux-*.tar.gz`: binaries plus docs, sanitized service/
+- `dist/sync-lite-VERSION-linux-*.tar.gz`: binaries plus docs, sanitized service/
   env examples, source references, license notices and build/runtime information.
-- `dist/go-sync-lite-0.6.1-source.tar.gz`: the committed fork source, including
+- `dist/go-sync-lite-VERSION-source.tar.gz`: the committed fork source, including
   reused parent packages; no Git history or untracked/ignored runtime files.
 - `dist/SHA256SUMS` and `dist/release-manifest.json`: integrity, source commit
   and artifact identity. `dist/SHA256SUMS.downloads` covers the downloadable
@@ -734,6 +830,17 @@ anyone with an approved chain's sync code can still join that chain.
 
 ## Optional Chain Review
 
+**0.7 preview:** Use `ADMIN_UI=1` instead of `CHAIN_REVIEW=1` below for
+a new admin page. Optionally add `ADMIN_WEB_UPDATES=1` for signed managed
+installs. After signing in, select **Enable approval** before enrollment.
+Access is open to authenticated chains until enabled. Use the UI to disable
+approval; that also allows pending and revoked chains to sync. Decisions are
+kept. Disabling the listener alone does not disable a saved policy.
+Existing `CHAIN_REVIEW=1` enables the listener by default and initializes
+approval once. After initialization the SQLite policy takes precedence.
+Never roll back to an older binary without checking its environment-based
+review setting first.
+
 <a href="chain-review-admin.png"><img src="chain-review-admin.png" width="480" alt="sync-lite Chain review page with pending, approved, and revoked sections. Both usernames are redacted."></a>
 
 Select the image to see the full-size view.
@@ -786,7 +893,7 @@ capacity. If a form is stale, reload and verify the current state before
 deciding again. Revocation blocks future admissions, not requests already
 admitted. No sync data is deleted when changing a review decision.
 
-To turn review off without deleting decisions or sync data, set
+On **0.6.1** only, to turn review off without deleting decisions or sync data, set
 `CHAIN_REVIEW=0` and restart. This restores access to any authenticated
 chain that can reach the sync listener, so keep the network restriction in place.
 
@@ -853,13 +960,18 @@ database or installed service. The [maintenance record](MAINTENANCE.md) describe
 the checked scope and remaining limits.
 
 ## Validation Results (Real Device Testing)
+### December 2026: Version 0.6.1
+The operator upgraded from 0.6 with the backup-first helper. A new tab on
+each device appeared in the other device's history with LAN review enabled
+and the existing chain still approved. This was not a full category retest.
+
 ### December 2026: Version 0.6
 
 On **2026-12-07**, the operator updated from 0.5 to alpha.2 with the backup-first
 helper, approved the existing chain, and confirmed history sync between
 desktop and Android. The operator then approved the alpha.3 admin UI for stable
 release and later reported installing stable 0.6. This is not a full retest
-of all sync categories or a field test of 0.6.1.
+of all sync categories.
 
 ### December 2026: Version 0.5
 

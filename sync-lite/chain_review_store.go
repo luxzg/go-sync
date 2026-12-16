@@ -30,13 +30,57 @@ type chainRecord struct {
 	Ambiguous    bool
 }
 
-// initChainReview is called only when review is enabled, never by initSchema.
+type reviewPolicy struct {
+	Enabled    bool
+	Generation string
+}
+
+type reviewQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func reviewTables(ctx context.Context, q reviewQuerier) (settings, chains bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name='chain_review_settings'),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name='chain_review')`).Scan(&settings, &chains)
+	if err == nil && settings && !chains {
+		err = errors.New("missing chain decisions table")
+	}
+	return
+}
+
+// Keep the opt-in entry point for callers that explicitly request review,
+// including the cross-version upgrade fixture.
 func (s *SQLiteStore) initChainReview(ctx context.Context) error {
+	return s.initReviewPolicy(ctx, true)
+}
+
+func (s *SQLiteStore) initReviewPolicy(ctx context.Context, seed bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// A missing setting in an existing settings table is not a fresh install.
+	// Never silently replace a lost policy (or its chain decisions) with defaults.
+	hasSettings, _, err := reviewTables(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !hasSettings {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE chain_review_settings (
+			id INTEGER PRIMARY KEY CHECK(id = 1),
+			enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+			generation TEXT NOT NULL CHECK(length(generation) = 32 AND generation NOT GLOB '*[^0-9a-f]*')
+		) STRICT`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO chain_review_settings VALUES (1, ?, lower(hex(randomblob(16))))`, seed); err != nil {
+			return err
+		}
+	} else if _, err := readReviewPolicy(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chain_review (
 		id TEXT PRIMARY KEY NOT NULL CHECK(length(id) = 64 AND id NOT GLOB '*[^0-9a-f]*'),
 		status TEXT NOT NULL CHECK(status IN ('pending', 'approved', 'revoked')),
@@ -69,6 +113,40 @@ func (s *SQLiteStore) initChainReview(ctx context.Context) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func readReviewPolicy(ctx context.Context, q reviewQuerier) (reviewPolicy, error) {
+	var policy reviewPolicy
+	err := q.QueryRowContext(ctx, `SELECT enabled, generation FROM chain_review_settings
+		WHERE id = 1 AND enabled IN (0,1) AND length(generation) = 32
+		AND generation NOT GLOB '*[^0-9a-f]*'`).Scan(&policy.Enabled, &policy.Generation)
+	return policy, err
+}
+
+func (s *SQLiteStore) reviewPolicy(ctx context.Context) (reviewPolicy, error) {
+	return readReviewPolicy(ctx, s.db)
+}
+
+// Only a database with neither the old nor new review schema defaults to
+// open access. An unconverted legacy database requires review until seeded.
+func (s *SQLiteStore) reviewEnabled(ctx context.Context) (bool, error) {
+	hasSettings, hasChains, err := reviewTables(ctx, s.db)
+	if err != nil {
+		return false, err
+	}
+	if !hasSettings {
+		return hasChains, nil
+	}
+	policy, err := s.reviewPolicy(ctx)
+	return policy.Enabled, err
+}
+
+func (s *SQLiteStore) setReviewEnabled(ctx context.Context, generation string, enable bool) error {
+	var changed int
+	return s.db.QueryRowContext(ctx, `UPDATE chain_review_settings
+		SET enabled = ?, generation = lower(hex(randomblob(16)))
+		WHERE id = 1 AND generation = ? AND enabled <> ? RETURNING id`,
+		enable, generation, enable).Scan(&changed)
 }
 
 // clientID is the hex public key already verified by auth.Authorize. Its
@@ -185,6 +263,14 @@ func (s *SQLiteStore) setChainApproval(ctx context.Context, id string, approve b
 }
 
 func (s *SQLiteStore) compareAndSetChainApproval(ctx context.Context, id, generation string, approve bool) error {
+	policy, err := s.reviewPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	return s.applyChainDecision(ctx, id, generation, approve, policy.Generation)
+}
+
+func (s *SQLiteStore) applyChainDecision(ctx context.Context, id, generation string, approve bool, policy string) error {
 	status := "revoked"
 	if approve {
 		status = "approved"
@@ -193,11 +279,12 @@ func (s *SQLiteStore) compareAndSetChainApproval(ctx context.Context, id, genera
 		decision_generation = CASE WHEN status = ? THEN decision_generation ELSE lower(hex(randomblob(16))) END,
 		revoked_at = CASE WHEN ? THEN NULL WHEN status = 'revoked' THEN revoked_at ELSE unixepoch() END
 		WHERE id = ? AND decision_generation = ?
+		AND EXISTS (SELECT 1 FROM chain_review_settings WHERE id = 1 AND enabled = 1 AND generation = ?)
 		AND (status <> 'pending' OR first_seen > unixepoch() - ?)
 		AND (NOT ? OR (username_hint IS NOT NULL AND NOT EXISTS (
 			SELECT 1 FROM chain_review AS other WHERE other.username_hint = target.username_hint
 			AND other.id <> target.id AND (other.status <> 'pending' OR other.first_seen > unixepoch() - ?)
-		)))`, status, status, approve, id, generation, chainPendingTTL, approve, chainPendingTTL)
+		)))`, status, status, approve, id, generation, policy, chainPendingTTL, approve, chainPendingTTL)
 	if err != nil {
 		return err
 	}

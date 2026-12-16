@@ -1,5 +1,6 @@
-"""Build and verify Linux release archives from a clean committed checkout."""
+"""Build, separately sign, and verify Linux releases from a clean committed checkout."""
 
+from contextlib import contextmanager
 import fcntl
 import gzip
 import hashlib
@@ -14,10 +15,14 @@ import sys
 import tarfile
 import tempfile
 
+import release_signing
+
 LITE = Path(__file__).resolve().parent.parent
 ROOT = LITE.parent
 GO_VERSION = "go1.27.5"
 GO = Path.home() / "sdk" / GO_VERSION / "bin/go"
+# SHA-256 of the exact PEM bytes. Do not derive trust from the download checksums.
+PUBLIC_KEY_SHA256 = "9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628"
 TARGETS = {
     "modernc": ("amd64", False),
     "mattn": ("amd64", True),
@@ -27,6 +32,7 @@ TARGETS = {
 }
 DOCS = (
     "README.md", "DEVELOPMENT_SETUP.md", "MANUAL_TESTING.md", "CHANGELOG.md",
+    "RELEASE_NOTES_0.6.1.md",
     "RELEASE_NOTES_0.6.md", "RELEASE_NOTES_0.5.md", "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
     "RELEASE_NOTES_0.6-alpha.1.md", "RELEASE_NOTES_0.6-alpha.2.md", "RELEASE_NOTES_0.6-alpha.3.md",
     "AGENTS.md", "TODO.md", "FINISHED_TASKS.md", "MAINTENANCE.md",
@@ -36,9 +42,61 @@ LEGAL = re.compile(r"^(licen[cs]e|copying|notice|copyright|patents)([._-].*)?$",
 
 
 def targets_for(release):
-    if release.startswith("0.6-alpha."):
+    if "-alpha." in release:
         return {key: spec for key, spec in TARGETS.items() if spec[0] == "amd64"}
     return TARGETS
+
+
+def requires_signing(release):
+    major, minor = release.partition("-")[0].split(".")[:2]
+    return (int(major), int(minor)) >= (0, 7)
+
+
+def download_names(release, *, signed):
+    names = [f"sync-lite-{release}-linux-{arch}{'-cgo' if cgo else ''}.tar.gz"
+             for arch, cgo in targets_for(release).values()]
+    names.extend((f"go-sync-lite-{release}-source.tar.gz", "stage-release.sh"))
+    if signed:
+        names.extend(release_signing.ASSETS)
+    return sorted(names)
+
+
+def output_names(release, *, signed):
+    names = download_names(release, signed=signed) + ["SHA256SUMS.downloads"]
+    for arch, cgo in targets_for(release).values():
+        binary = f"sync-lite-linux-{arch}" + ("-cgo" if cgo else "")
+        names.extend(binary + suffix for suffix in ("", ".build-info.txt", ".runtime.txt", ".sha256"))
+    return sorted(names)
+
+
+def checksums(directory, names):
+    return "".join(f"{sha(regular(directory / name))}  {name}\n" for name in names)
+
+
+def write_metadata(directory, manifest, *, signed):
+    release = manifest["version"]
+    downloads = download_names(release, signed=signed)
+    (directory / "SHA256SUMS.downloads").write_text(checksums(directory, downloads))
+    manifest["files"] = output_names(release, signed=signed)
+    if signed:
+        manifest["signed_assets"] = {
+            name: sha(regular(directory / name)) for name in release_signing.ASSETS
+        }
+    (directory / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (directory / "SHA256SUMS").write_text(
+        checksums(directory, manifest["files"] + ["release-manifest.json"])
+    )
+
+
+def publish_local(stage, directory, names):
+    for name in names:
+        regular(stage / name)
+        target = directory / name
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError(f"Refusing an unsafe output: {name}")
+    # Publish the completion checksum file last; a partial set fails verify.
+    for name in names:
+        os.replace(stage / name, directory / name)
 
 
 def environment(cgo=False, arch="amd64"):
@@ -107,6 +165,14 @@ def safe_name(name):
     return path
 
 
+def public_member(name):
+    parts = safe_name(name).parts
+    if not {".agents", ".codex"}.isdisjoint(parts):
+        raise ValueError("Private agent files are excluded from release archives")
+    if not {".release-keys", "sync-lite-signing", "release.key", "release.pass", "release.pub"}.isdisjoint(parts):
+        raise ValueError("Unexpected signing material in release archive")
+
+
 def write_archive(path, entries):
     with path.open("wb") as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed:
@@ -170,21 +236,23 @@ def verify_source_archive(path, release):
     with tarfile.open(regular(path), "r:gz") as source:
         names = set()
         for member in source.getmembers():
-            member_path = safe_name(member.name)
+            public_member(member.name)
             if not (member.isfile() or member.isdir()):
                 raise ValueError("Unexpected source archive link or special file")
-            if not {".agents", ".codex"}.isdisjoint(member_path.parts):
-                raise ValueError("Private agent files are excluded from source archives")
             names.add(member.name)
         prefix = f"go-sync-lite-{release}-source/"
         if not {prefix + "LICENSE", prefix + "sync-lite/main.go", prefix + "command/command.go"} <= names:
             raise ValueError("Source archive is missing the fork or reused parent sources")
 
 
-def verify(directory, revision, release):
+def _verify_files(directory, revision, release, *, signed):
     manifest = json.loads(regular(directory / "release-manifest.json").read_text())
     if manifest["revision"] != revision or manifest["version"] != release:
         raise ValueError("Artifacts do not belong to the current committed source/version")
+    if signed and "signed_assets" not in manifest:
+        raise ValueError("Unsigned build; run ./scripts/release-artifacts.sh sign first")
+    if requires_signing(release) and manifest["files"] != output_names(release, signed=signed):
+        raise ValueError("Unexpected release artifact set; use build before sign")
     expected = set(manifest["files"]) | {"release-manifest.json"}
     actual = set()
     for line in regular(directory / "SHA256SUMS").read_text().splitlines():
@@ -196,11 +264,30 @@ def verify(directory, revision, release):
         actual.add(name)
     if actual != expected:
         raise ValueError("Incomplete checksum manifest")
+    if (manifest["files"] != output_names(release, signed=signed)
+            or manifest["source_archive"] != f"go-sync-lite-{release}-source.tar.gz"
+            or manifest["go"] != GO_VERSION):
+        raise ValueError("Unexpected release artifact set")
+    downloads = download_names(release, signed=signed)
+    if (directory / "SHA256SUMS.downloads").read_text() != checksums(directory, downloads):
+        raise ValueError("Download checksums do not match the selected release files")
+    if signed:
+        if manifest["signed_assets"] != {name: sha(regular(directory / name)) for name in release_signing.ASSETS}:
+            raise ValueError("Signed release asset metadata mismatch")
+    elif "signed_assets" in manifest:
+        raise ValueError("Unexpected signed asset metadata in unsigned build")
     targets = targets_for(release)
     if set(manifest["binaries"]) != targets.keys():
         raise ValueError("Incomplete or unexpected release target matrix")
     for target, (arch, cgo) in targets.items():
         details = manifest["binaries"][target]
+        label = f"linux-{arch}" + ("-cgo" if cgo else "")
+        prefix = f"sync-lite-{release}-{label}/"
+        if (details["file"] != f"sync-lite-{label}" or details["prefix"] != prefix
+                or details["archive"] != prefix[:-1] + ".tar.gz"
+                or details["target"] != f"linux/{arch}"
+                or details["backend"] != ("mattn" if cgo else "modernc")):
+            raise ValueError("Unexpected release target identity")
         info = regular(directory / (details["file"] + ".build-info.txt")).read_text()
         if info.partition("\n")[0] != f"{details['file']}: {GO_VERSION}":
             raise ValueError("Binary was not built with the pinned Go version")
@@ -214,11 +301,22 @@ def verify(directory, revision, release):
         with tarfile.open(regular(directory / details["archive"]), "r:gz") as archive:
             names = set()
             for member in archive.getmembers():
-                safe_name(member.name)
+                public_member(member.name)
                 if not member.isfile() or member.name in names:
                     raise ValueError("Unexpected non-file/duplicate archive member")
                 names.add(member.name)
-            prefix = details["prefix"]
+            if requires_signing(release):
+                modules = {prefix + "scripts/" + name for name in release_signing.MODULES}
+                if target != "modernc":
+                    modules.clear()
+                if {name for name in names if name.startswith(prefix + "scripts/")} != modules:
+                    raise ValueError("Unexpected installer module set")
+                for name in sorted(modules):
+                    source = run(["git", "show", f"{revision}:sync-lite/{name[len(prefix):]}"],
+                                 cwd=ROOT, binary=True)
+                    with archive.extractfile(name) as stream:
+                        if stream_sha(stream) != hashlib.sha256(source).hexdigest():
+                            raise ValueError("Installer module differs from committed source")
             for name in ("sync-lite", "LICENSE", "SOURCE.txt", "THIRD_PARTY_NOTICES.txt", "BUILD-INFO.txt", "README.md", "chain-review-admin.png", f"RELEASE_NOTES_{release}.md", "deploy/sync-lite.env.example", "deploy/sync-lite.service.example"):
                 if prefix + name not in names:
                     raise ValueError(f"Missing packaged file: {name}")
@@ -226,7 +324,49 @@ def verify(directory, revision, release):
                 if stream_sha(stream) != sha(directory / details["file"]):
                     raise ValueError("Packaged binary differs from verified raw binary")
     verify_source_archive(directory / manifest["source_archive"], release)
+    return manifest
+
+
+def pinned_public(path):
+    if sha(regular(path)) != PUBLIC_KEY_SHA256:
+        raise ValueError("Release public key does not match the pinned PEM digest")
+    return path
+
+
+def verify(directory, revision, release):
+    signed = requires_signing(release)
+    manifest = _verify_files(directory, revision, release, signed=signed)
+    if signed:
+        archive = directory / manifest["binaries"]["modernc"]["archive"]
+        public = pinned_public(directory / "release.pub")
+        release_signing.verify(archive, release, revision, directory, public)
     print(f"PASS: release artifacts, checksums and source identity ({release}, {revision[:12]})")
+
+
+def sign():
+    revision, release = clean_revision(), version()
+    if not requires_signing(release):
+        raise ValueError("Signing starts at 0.7-alpha.1; do not relabel legacy releases")
+    directory = LITE / "dist"
+    manifest = _verify_files(directory, revision, release, signed=False)
+    release_signing.check_private()
+    public = pinned_public(release_signing.PUBLIC)
+    with tempfile.TemporaryDirectory(prefix=".sign-", dir=directory) as work:
+        stage = Path(work)
+        # Keep the verified build intact until the signatures and new metadata pass.
+        for name in manifest["files"]:
+            if name != "SHA256SUMS.downloads":
+                os.link(regular(directory / name), stage / name)
+        archive = stage / manifest["binaries"]["modernc"]["archive"]
+        release_signing.package(archive, release, revision, stage, release_signing.PRIVATE, public)
+        write_metadata(stage, manifest, signed=True)
+        verify(stage, revision, release)
+        if clean_revision() != revision:
+            raise ValueError("Checkout changed while signing; artifacts not published")
+        publish_local(stage, directory, [
+            *release_signing.ASSETS, "SHA256SUMS.downloads", "release-manifest.json", "SHA256SUMS"
+        ])
+    verify(directory, revision, release)
 
 
 def build():
@@ -278,11 +418,15 @@ def build():
                        f"https://github.com/luxzg/go-sync/tree/{revision}\n"
                        "Original upstream: https://github.com/brave/go-sync\n"
                        "See the accompanying source archive and LICENSE.\n").encode()
-        for details in manifest["binaries"].values():
+        for target, details in manifest["binaries"].items():
             docs = dict.fromkeys((*DOCS, f"RELEASE_NOTES_{release}.md"))
             files = [(name, regular(source_lite / name).read_bytes(), 0o644) for name in docs]
             files += [(f"deploy/{name}", regular(source_lite / "deploy" / name).read_bytes(), 0o644)
                       for name in ("sync-lite.env.example", "sync-lite.service.example")]
+            if target == "modernc" and requires_signing(release):
+                files += [(f"scripts/{name}", regular(source_lite / "scripts" / name).read_bytes(),
+                           0o755 if name == "sync-lite-admin.py" else 0o644)
+                          for name in release_signing.MODULES]
             files += [
                 ("sync-lite", (stage / details["file"]).read_bytes(), 0o755),
                 ("LICENSE", regular(source_root / "LICENSE").read_bytes(), 0o644),
@@ -297,16 +441,8 @@ def build():
             with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as compressed:
                 compressed.write(source_tar)
         shutil.copyfile(regular(source_lite / "scripts/stage-release.sh"), stage / "stage-release.sh")
-        downloads = sorted([manifest["source_archive"], "stage-release.sh"] + [
-            details["archive"] for details in manifest["binaries"].values()
-        ])
-        (stage / "SHA256SUMS.downloads").write_text("".join(
-            f"{sha(stage / name)}  {name}\n" for name in downloads
-        ))
-        manifest["files"] = sorted(path.name for path in stage.iterdir() if path.is_file())
-        (stage / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        (stage / "SHA256SUMS").write_text("".join(f"{sha(stage / name)}  {name}\n" for name in manifest["files"] + ["release-manifest.json"]))
-        verify(stage, revision, release)
+        write_metadata(stage, manifest, signed=False)
+        _verify_files(stage, revision, release, signed=False)
         # Run the existing isolated smoke against these exact packaged binaries.
         with tempfile.TemporaryDirectory(prefix="sync-lite-release-smoke-") as smoke:
             for backend in ("modernc", "mattn"):
@@ -319,38 +455,50 @@ def build():
             print(run([sys.executable, source_lite / "testdata/smoke_server.py", smoke]), end="")
         if clean_revision() != revision:
             raise ValueError("Checkout changed while building; artifacts not published")
-        for name in manifest["files"] + ["release-manifest.json", "SHA256SUMS"]:
-            target = directory / name
-            if target.is_symlink() or (target.exists() and not target.is_file()):
-                raise ValueError(f"Refusing an unsafe output: {name}")
-        # Publish the completion checksum file last; a partial set fails verify.
-        for name in manifest["files"] + ["release-manifest.json", "SHA256SUMS"]:
-            os.replace(stage / name, directory / name)
-    verify(directory, revision, release)
+        publish_local(stage, directory, manifest["files"] + ["release-manifest.json", "SHA256SUMS"])
+    _verify_files(directory, revision, release, signed=False)
+    if requires_signing(release):
+        print(f"Unsigned build verified ({release}); run ./scripts/release-artifacts.sh sign next.")
+    else:
+        print(f"PASS: release artifacts, checksums and source identity ({release}, {revision[:12]})")
+
+
+@contextmanager
+def release_lock(directory, *, shared=False):
+    if directory.is_symlink():
+        raise ValueError("Refusing a symlinked dist directory")
+    descriptor = os.open(directory / ".release.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w") as locked:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(locked, mode | fcntl.LOCK_NB)
+        yield
 
 
 def main():
     if len(sys.argv) == 1:
-        print("Usage: ./scripts/release-artifacts.sh {build|verify|test}")
+        print("Usage: ./scripts/release-artifacts.sh {build|sign|verify|test|keygen}")
         print(f"Clean committed source; {GO_VERSION} from ~/sdk/; Linux target matrix.")
-        print("Writes ignored dist/ and owned temporary fixtures; never deploys or uploads.")
+        print("0.7+: build, then sign with the maintainer's local key, then verify.")
+        print("keygen creates an encrypted signing key under ignored .release-keys/. No deployment or upload.")
         return
-    if len(sys.argv) != 2 or sys.argv[1] not in {"build", "verify", "test"}:
-        raise ValueError("Expected one fixed mode: build, verify or test")
+    if sys.argv[1:] == ["keygen"]:
+        release_signing.keygen()
+        return
+    if len(sys.argv) != 2 or sys.argv[1] not in {"build", "sign", "verify", "test"}:
+        raise ValueError("Expected one fixed mode: build, sign, verify or test")
     if sys.argv[1] == "test":
         subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", str(LITE / "testdata"), "-p", "test_*.py"], check=True, env=environment())
         return
-    if (LITE / "dist").is_symlink():
-        raise ValueError("Refusing a symlinked dist directory")
-    if sys.argv[1] == "verify":
-        verify(LITE / "dist", clean_revision(), version())
-        return
-    (LITE / "dist").mkdir(exist_ok=True)
-    lock = LITE / "dist/.release.lock"
-    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "w") as locked:
-        fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        build()
+    directory = LITE / "dist"
+    if sys.argv[1] == "build":
+        directory.mkdir(exist_ok=True)
+    with release_lock(directory, shared=sys.argv[1] == "verify"):
+        if sys.argv[1] == "verify":
+            verify(directory, clean_revision(), version())
+        elif sys.argv[1] == "sign":
+            sign()
+        else:
+            build()
 
 
 if __name__ == "__main__":

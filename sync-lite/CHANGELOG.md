@@ -5,6 +5,17 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.7-alpha.1 - 2026-12-16 20:11 CET (Europe/Zagreb)
+
+- Separate optional LAN administration from chain approval. Preserve existing
+  decisions and store the approval switch in SQLite. Add About and opt-in
+  manual updates; no scheduled checks or Brave protocol changes.
+- Add a signed Debian/Ubuntu x86-64 installer for new hosts and adoption of
+  standard 0.5/0.6/0.6.1 installations. Web and CLI updates share a local
+  worker, expiring plans, backup verification and restart checks.
+- Add Ed25519 publication checks and disposable Debian VM coverage. See the
+  [prerelease guide](README.md#signed-installer-preview) before upgrading.
+
 ## 0.6.1 - 2026-12-13 13:38 CET (Europe/Zagreb)
 
 - Rebuild with Go 1.27.5 after standard-library advisories. See the

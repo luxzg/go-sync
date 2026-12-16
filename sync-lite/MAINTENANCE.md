@@ -1,5 +1,23 @@
 # Maintenance Record
 
+## 2026-12-16: 0.7-alpha.1 signed delivery
+
+Kept Go 1.27.5, the SQLite drivers and the parent revision unchanged.
+The shared govulncheck 1.10.0 reported no vulnerabilities for either
+backend (database dated December 11). The synthetic matrix passed 66
+upgrade/rollback cases across eleven baselines through 0.6.1, clean and
+WAL. Both drivers passed protocol smoke and supplemental tests. Disposable
+desktop/mobile browser tests exercised approval changes, update confirmation
+and reauthentication without submitting a second installation.
+
+Debian 12 amd64 KVM: tested fresh loopback installation and CLI update,
+plus adoption of 0.6.1 with a synthetic SQLite row, then a LAN HTTPS
+web update. Verified retained backups, row contents, restart and running
+binary identity. Requests used a guest-only TLS release mirror, disposable
+keys and a version-only second build, not a second published release.
+No live user data, production upgrade, Ubuntu VM or Brave field validation.
+See [preview instructions](README.md#signed-installer-preview).
+
 ## 2026-12-13: 0.6.1 review and release checks
 
 The Go 1.27.4 scan reported [GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037),

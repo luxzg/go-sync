@@ -2,11 +2,10 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Updated 2026-12-13 for `0.6.1`. This file contains remaining work; completed
+Updated 2026-12-16 for `0.7-alpha.1`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
-Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed history
-sync on alpha.2 and approved alpha.3 for stable release. Broader browser
-coverage remains optional.
+Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed the 0.6.1
+upgrade; 0.7 remains a prerelease pending field validation and approval.
 
 Priorities below are planning, not blanket implementation or deployment approval.
 The accepted unrepaired historical-token decision is complete, not an unfinished
@@ -16,9 +15,13 @@ operator validation remain distinct.
 
 ## P1: Validation And Repeatability
 
-- Validate the refreshed operator helper on a disposable Debian/Ubuntu
-  systemd host: fresh install, backup-first update from 0.6, attempted restart
-  during backup, and cleanup after interruption. Never use live state for this.
+- Exercise published signed releases on a disposable standard systemd host:
+  verify a pinned installer, check stable vs testing, and upgrade from one
+  signed release to the next by CLI and web. Test interrupted maintenance,
+  attempted restarts during backup and manual recovery before promotion.
+- Ask for operator feedback on 0.7 with the existing approval policy and
+  [two-device checklist](MANUAL_TESTING.md). Do not publish stable 0.7
+  without approval. Never use live state for agent tests.
 - Extend the initial `0.5` tab/history check with the
   [two-device checklist](MANUAL_TESTING.md). Preserve the existing chain and
   check other categories, edits, deletion, and resumed sync after restart.
@@ -54,14 +57,8 @@ operator validation remain distinct.
 - Consider CI for repeatable release builds and validation. The 0.5 workflow
   builds locally and uses a separate GitHub publication step. Add config-check
   mode only if useful; avoid metrics or health endpoints by default.
-- Field-test the [operator helper](README.md#install-or-update-with-one-command)
-  at the next release update. The same-version no-op and existing-install refusal
-  are confirmed. Cover fresh install, failed startup and manual recovery on a
-  disposable Debian/Ubuntu systemd host. Never automatically restore backups.
-- Consider release-awareness or self-update separately, if requested. Prefer a
-  check/notification or an explicit operator update over a daemon that can
-  replace its own binary. No unattended upgrades are planned. Any future
-  design must preserve backups, integrity checks, and privilege separation.
+- Consider an optional backup retention setting later. For now, keep
+  backups until the operator explicitly removes them. No unattended updates.
 - Profile whether the new bounded expiry probe needs an expiry index at larger
   retained volumes. Do not claim disk-wear or throughput improvement without IO
   measurements; the clear-data benchmark measures only its documented sample.

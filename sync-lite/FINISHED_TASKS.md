@@ -5,6 +5,12 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- 2026-12-16: the operator reported upgrading from 0.6 to 0.6.1 with
+  the backup-first helper. Desktop and Android showed each other's new
+  tabs with the existing approval intact. No broader retest was reported.
+  Implemented the first signed installer and manual LAN/CLI update path
+  in 0.7-alpha.1; see [remaining checks](TODO.md).
+
 - 2026-12-13: addressed the 0.6 review in sync-lite only. Command validation,
   chain identity and approval, bounded paging, storage lifecycle, diagnostics,
   operator safeguards and the patched toolchain are covered in the
