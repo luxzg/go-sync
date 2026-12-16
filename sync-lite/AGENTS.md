@@ -205,13 +205,15 @@ references are read-only guidance.
   clear payload guard, per-decision generation, backup validation, paging and
   key spelling checks on upstream updates. Documentation-only updates do not bump version.
 - The 0.7 series is in prerelease testing. Keep stable 0.6.1 until explicit
-  promotion approval. See [alpha notes](RELEASE_NOTES_0.7-alpha.1.md).
+  promotion approval. See [alpha notes](RELEASE_NOTES_0.7-alpha.2.md).
   Preserve opt-in administration independent from persisted chain policy;
   never implicitly open a protected installation. Web maintenance requires
   explicit permission. No background GitHub traffic. Keep CLI parity and
   use the same local worker, signed static amd64 packages and verified
   backups. Never silently restore a database. For 0.7+ use the separate
   `sign` step after `build` and before `verify` and publication.
+  Keep the signed `first-install.sh` stable across tags. Never change its
+  checksum pin just to unblock a build. See the [release contract](DEVELOPMENT_SETUP.md#release-artifact-preparation).
 - The 0.6 alphas used increasing `0.6-alpha.N` tags, x86-64-only packages,
   and were never marked latest. Stable 0.6 restores the full 0.5 target matrix.
   Keep review off by default. When on, require chain admission after upstream

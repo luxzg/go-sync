@@ -1,7 +1,6 @@
 """Offline guardrails for the release VM helper; no guest or downloads."""
 
 import importlib.util
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -44,48 +43,83 @@ class ReleaseVMTests(unittest.TestCase):
                                     CGO_ENABLED="0", GOOS="linux", GOARCH="amd64").items():
                 self.assertEqual(env[name], value)
 
-    def test_update_overlay_changes_only_service_version(self):
-        source = 'package main\nconst versionNote = "0.7-alpha.1"\nconst (\n\tversion = "0.7-alpha.1"\n)\n'
+    def test_update_requires_actual_working_tree_version(self):
         info = b"output: go1.27.5\nCGO_ENABLED=0 GOARCH=amd64 GOOS=linux"
         with tempfile.TemporaryDirectory() as tmp, patch.object(vm.subprocess, "run") as build, \
                 patch.object(vm.subprocess, "check_output", side_effect=[info, b""]):
             work = Path(tmp)
             main = work / "main.go"
-            main.write_text(source)
+            main.write_text(f'version = "{vm.VERSION}"\n')
+            with self.assertRaises(RuntimeError):
+                vm.build_binary(work, work, work / "binary", vm.NEXT)
+            build.assert_not_called()
+            main.write_text(f'version = "{vm.NEXT}"\n')
             vm.build_binary(work, work, work / "binary", vm.NEXT)
-            overlay = work / "overlay.json"
-            self.assertIn(f"-overlay={overlay}", build.call_args.args[0])
-            self.assertEqual(json.loads(overlay.read_text()), {"Replace": {str(main): str(work / "next.go")}})
-            self.assertEqual(main.read_text(), source)
-            self.assertEqual((work / "next.go").read_text(),
-                             source.replace('version = "0.7-alpha.1"', 'version = "0.7-alpha.2"'))
+            self.assertFalse(any(str(arg).startswith("-overlay") for arg in build.call_args.args[0]))
+            self.assertEqual(list(work.iterdir()), [main])
+
+    def test_archived_signer_restores_delivery_even_on_error(self):
+        current = Mock()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {"sync_lite_delivery": current}):
+            scripts = Path(tmp) / "scripts"
+            scripts.mkdir()
+            (scripts / "release_signing.py").write_text(
+                "def package():\n    import sync_lite_delivery\n    return sync_lite_delivery.VERSION\n"
+                "def keygen():\n    raise AssertionError\n")
+            (scripts / "sync_lite_delivery.py").write_text("VERSION = 'pinned'\n")
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                with vm.alpha1_signer(Path(tmp)) as signer:
+                    self.assertEqual(signer.package(), "pinned")
+                    raise RuntimeError("stop")
+            self.assertIs(sys.modules["sync_lite_delivery"], current)
 
     def test_fixture_signing_uses_disposable_inputs_only(self):
-        signer = Mock(INSTALLER="test.pyz")
+        signer = Mock(MODULES=("sync-lite-admin.py",))
+        pinned = Mock(MODULES=("sync-lite-admin.py",))
         artifacts = Mock()
         artifacts.sha.return_value = "c" * 64
 
         def fake_package(archive, version, revision, dest, secret, public):
             self.assertEqual(archive.name, f"sync-lite-{version}-linux-amd64.tar.gz")
-            self.assertEqual(revision, "c" * 40)
+            self.assertEqual(revision, vm.ALPHA1_COMMIT if version == vm.VERSION else "c" * 40)
             self.assertEqual(secret, work / "test.key")
             self.assertEqual(public, work / "test.pub")
             archive.write_text(version)
-            for name in ("test.pyz", "test.pyz.sig", "release.pub", "release.json", "release.sig"):
+            (dest / "release.pub").write_bytes(public.read_bytes())
+            assets = (vm.INSTALLER, vm.INSTALLER + ".sig") if version == vm.VERSION else vm.LAUNCH
+            for name in (*assets, "release.json", "release.sig"):
                 (dest / name).write_text(version)
 
-        signer.package.side_effect = fake_package
+        pinned.package.side_effect = signer.package.side_effect = fake_package
         modules = {"release_signing": signer, "release_artifacts": artifacts}
         with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, modules), \
-                patch.object(vm, "run") as commands, patch.object(vm, "build_binary"):
+                patch.object(vm, "run") as commands, patch.object(vm, "build_binary") as build, \
+                patch.object(vm, "archived_source") as export, patch.object(vm, "alpha1_signer") as old, \
+                patch.object(vm, "ROOT", Path(tmp) / "current"):
             work = Path(tmp)
+            baseline = work / "alpha1"
+            export.return_value = baseline
+            old.return_value.__enter__.return_value = pinned
+            for source in (baseline, vm.ROOT):
+                for name in (vm.ADMIN, vm.UNIT):
+                    (source / name).parent.mkdir(parents=True)
+                    (source / name).write_text(source.name)
             inputs = work / "outputs"
             inputs.mkdir()
+            (work / "test.pub").write_text(vm.VERSION)
             (work / "sync-lite").write_bytes(b"binary")
-            vm.installer_fixture(work, {vm.UNIT: b"unit", vm.ADMIN: b"entry"}, inputs)
+            vm.installer_fixture(work, inputs)
             self.assertEqual(commands.call_args_list[0].args[1:5],
                              ("openssl", "genpkey", "-algorithm", "ED25519"))
-            self.assertEqual([call.args[1] for call in signer.package.call_args_list], [vm.VERSION, vm.NEXT])
+            export.assert_called_once_with(work, vm.ALPHA1_COMMIT)
+            old.assert_called_once_with(baseline)
+            self.assertEqual([call.args[1] for call in build.call_args_list], [baseline, vm.ROOT])
+            for call, source in zip(artifacts.write_archive.call_args_list, (baseline, vm.ROOT)):
+                self.assertEqual([entry[1] for entry in call.args[1][1:]], [source.name.encode()] * 2)
+            for module, version in ((pinned, vm.VERSION), (signer, vm.NEXT)):
+                module.keygen.assert_not_called()
+                module.package.assert_called_once()
+                self.assertEqual(module.package.call_args.args[1], version)
             self.assertEqual({p.name for p in inputs.iterdir()}, set(vm.FIXTURES) -
                              {"legacy", "legacy.service", "legacy-admin"})
             for path in inputs.iterdir():
@@ -95,6 +129,8 @@ class ReleaseVMTests(unittest.TestCase):
         for adopt in (False, True):
             steps = list(vm.steps(adopt))
             scripts = [script for _, script in steps]
+            self.assertIn(vm.PIN_ALPHA1, scripts)
+            self.assertNotIn(vm.GET_LAUNCHER, scripts)
             self.assertLess(scripts.index(vm.MIRROR), scripts.index(vm.BEFORE_UPDATE))
             self.assertEqual(vm.WEB_CONFIG in scripts, adopt)
             self.assertEqual(vm.WEB_UPDATE in scripts, adopt)
@@ -108,6 +144,26 @@ class ReleaseVMTests(unittest.TestCase):
         self.assertIn(vm.NEXT, vm.MIRROR)
         self.assertIn(vm.UPDATE, vm.WEB_UPDATE)
 
+    def test_launcher_guests_enroll_their_own_key_and_recheck_after_restart(self):
+        for adopt in (False, True):
+            scripts = [script for _, script in vm.steps(adopt, bootstrap=True)]
+            self.assertNotIn(vm.PIN_ALPHA1, scripts)
+            self.assertNotIn(vm.WAIT_UPDATE, scripts)
+            self.assertLess(scripts.index(vm.MIRROR), scripts.index(vm.GET_LAUNCHER))
+            self.assertLess(scripts.index(vm.GET_LAUNCHER), scripts.index(vm.CHECK_LAUNCHER))
+            launch = scripts[scripts.index(vm.CHECK_LAUNCHER) + 1]
+            self.assertIn(f"sudo -n bash first-install.sh v{vm.NEXT}", launch)
+            self.assertIn("test ! -e /etc/sync-lite-trust", vm.CHECK_LAUNCHER)
+            self.assertEqual(any(vm.LEGACY in s for s in scripts), adopt)
+            self.assertIn(vm.RESTART, scripts[-1])
+            for check in scripts[-2:]:
+                self.assertIn("version=" + vm.NEXT, check)
+                self.assertIn('cmp /mnt/release.pub "$key"', check)
+                self.assertEqual(vm.VERIFY_BACKUP in check, adopt)
+        self.assertIn("curl -q -fsSLO", vm.GET_LAUNCHER)
+        self.assertIn("/{release.pub,first-install.sh,first-install.sh.sig}", vm.GET_LAUNCHER)
+        self.assertIn("sudo -n /usr/bin/curl", vm.GET_LAUNCHER)
+
     def test_fixture_refresh_refuses_unrelated_files(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(vm, "CACHE", Path(tmp)):
             fixtures = vm.CACHE / "vm-fixtures"
@@ -116,6 +172,9 @@ class ReleaseVMTests(unittest.TestCase):
                 (fixtures / name).write_bytes(b"old")
                 (fixtures / name).chmod(0o600)
             for index in range(3):
+                if index == 1:  # Previous nine-file cache, before launcher coverage.
+                    for name in vm.LAUNCH:
+                        (fixtures / name).unlink()
                 work = vm.CACHE / str(index)
                 work.mkdir()
                 inputs = work / "outputs"

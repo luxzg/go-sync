@@ -231,7 +231,8 @@ def install(admin, state, candidate, root, fresh=None, enable_web=False):
             "Service layout changed; manual migration required")
     binary = root / "sync-lite"
     program = cli_program(root)
-    receipt = dict(version=candidate["version"], digest=candidate["digest"], binary=digest(binary),
+    receipt = dict(version=candidate["version"], tag="v" + candidate["version"],
+                   digest=candidate["digest"], binary=digest(binary),
                    helper=hashlib.sha256(program).hexdigest(), revision=candidate["revision"])
     state["pending"] = receipt
     phase(state, "preparing", "Preparing verified release")
@@ -288,8 +289,45 @@ def failure(state):
 
 
 
-def bootstrap(admin):
-    admin.secure_root_path(KEY)
+def verify_launcher(admin, args, program):
+    require(len(args) == 4 and args[0] == "--release-tag" and args[2] == "--installer-key",
+            "Use the signed first-install.sh launcher with one release tag")
+    tag, key = args[1], Path(args[3])
+    require(re.fullmatch("v" + admin.VERSION, tag) and len(tag) <= 40,
+            "Invalid installer release tag")
+    require(key.is_absolute() and key.parent == program.parent and key.name == "release.pub",
+            "Expected the launcher's temporary public key")
+    info = key.parent.lstat()
+    require(key.parent.is_dir() and not key.parent.is_symlink() and info.st_uid == 0
+            and not info.st_mode & 0o077 and not key.is_symlink() and key.is_file(),
+            "Expected private installer staging")
+    url = f"https://github.com/luxzg/go-sync/releases/download/{tag}/sync-lite-install-linux-amd64.pyz"
+    record = f"{url}\n{digest(program)}\n".encode("ascii")
+    delivery._signature(record, program.with_suffix(".pyz.url.sig").read_bytes(), key)
+    with zipfile.ZipFile(program) as package:
+        require(package.read("tag") == tag.encode("ascii"), "Wrong installer release")
+    return tag, key
+
+
+def trust(admin, public, *, enroll=False):
+    admin.secure_root_path(KEY.parent.parent)
+    if os.path.lexists(KEY.parent):
+        admin.secure_root_path(KEY.parent)
+        admin.secure_root_path(KEY)
+        require(KEY.is_file() and KEY.read_bytes() == public, "Existing release key differs; refusing replacement")
+    elif enroll:
+        KEY.parent.mkdir(mode=0o755)
+        with KEY.open("xb") as out:
+            out.write(public)
+            os.fchmod(out.fileno(), 0o644)
+            os.fsync(out.fileno())
+
+
+def bootstrap(admin, args):
+    tag, key = verify_launcher(admin, args, Path(sys.argv[0]))
+    public = key.read_bytes()
+    trust(admin, public)
+    print("Release:", tag, "  Signing key SHA-256:", hashlib.sha256(public).hexdigest())
     admin.secure_root_path(ADMIN.parent)
     require(not os.path.lexists(HOME), "Managed installation detected; use status, recover or update")
     for name in DEFINITIONS:
@@ -303,8 +341,7 @@ def bootstrap(admin):
         if os.path.lexists(ADMIN):
             admin.secure_root_path(ADMIN)
     with zipfile.ZipFile(sys.argv[0]) as z, tempfile.TemporaryDirectory() as temp:
-        tag = z.read("tag").decode("ascii")
-        item = delivery.verify_manifest(z.read("release.json"), z.read("release.sig"), KEY, tag)
+        item = delivery.verify_manifest(z.read("release.json"), z.read("release.sig"), key, tag)
         path = Path(temp) / item["name"]
         path.write_bytes(z.read("install.tar.gz"))
         dest = Path(temp) / "stage"
@@ -327,6 +364,7 @@ def bootstrap(admin):
             print(f"Adopt {current} -> {tag}: stop, verify backup, install maintenance helper and restart.")
             print("Manual checks: stable by default. Use 'channel testing' to include future alphas.")
             require(input("Confirm adoption? [y/N] ").strip().lower() in ("y", "yes"), "Cancelled")
+        trust(admin, public, enroll=True)
         HOME.mkdir(mode=0o700)
         state = dict(channel=channel, key=digest(KEY))
         begin(state, item["version"], secrets.token_hex(16))
@@ -541,9 +579,9 @@ def submit(plan):
 
 
 def execute(admin, args):
-    if args == ["setup"]:
+    if args[0] == "setup":
         with lock():
-            return bootstrap(admin)
+            return bootstrap(admin, args[1:])
     admin.secure_root_path(HOME)
     admin.secure_root_path(KEY)
     if args == ["worker"]:

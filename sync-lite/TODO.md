@@ -2,7 +2,7 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Updated 2026-12-16 for `0.7-alpha.1`. This file contains remaining work; completed
+Updated 2026-12-16 for `0.7-alpha.2`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
 Follow [AGENTS.md](AGENTS.md) before starting. The operator confirmed the 0.6.1
 upgrade; 0.7 remains a prerelease pending field validation and approval.

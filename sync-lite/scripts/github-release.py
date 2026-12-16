@@ -164,6 +164,21 @@ def roundtrip(directory, version, revision):
             if artifacts.sha(dest / name) != artifacts.sha(local):
                 raise ValueError("Published asset differs: " + name)
         artifacts.release_signing.verify(archive, version, revision, dest, key)
+        # Exercise the documented curl glob in a new directory. No shell, sudo
+        # or downloaded program is involved in this independent launch check.
+        launch = dest / "launch"
+        launch.mkdir(mode=0o700)
+        url = f"https://github.com/{REPO}/releases/download/v{version}/"
+        subprocess.run(["curl", "-q", "-fsSLO", "--proto", "=https", "--max-redirs", "3",
+                        "--max-time", "60", "--max-filesize", "65536", "--fail-early",
+                        url + "{release.pub,first-install.sh,first-install.sh.sig}"],
+                       cwd=launch, env={"PATH": os.defpath}, check=True, timeout=190)
+        for name in ("release.pub", "first-install.sh", "first-install.sh.sig"):
+            if artifacts.sha(launch / name) != artifacts.sha(dest / name):
+                raise ValueError("Launcher download mismatch: " + name)
+        artifacts.release_signing.openssl("pkeyutl", "-verify", "-rawin", "-pubin",
+                                          "-inkey", launch / "release.pub", "-in", launch / "first-install.sh",
+                                          "-sigfile", launch / "first-install.sh.sig")
     print("PASS: public discovery, exact tag, anonymous downloads, signatures and extraction")
 
 

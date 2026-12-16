@@ -122,3 +122,22 @@ class MaintenanceTests(unittest.TestCase):
     def test_writer_lock(self):
         with m.lock(), self.assertRaises(BlockingIOError), m.lock():
             self.fail("Concurrent writer admitted")
+
+    def test_enrollment_only_after_consent_never_replaces_trust(self):
+        key = m.HOME / "trusted" / "release.pub"
+        with patch.object(m, "KEY", key), patch.object(admin, "secure_root_path"):
+            m.trust(admin, b"one")
+            self.assertFalse(key.parent.exists())
+            m.trust(admin, b"one", enroll=True)
+            inode = key.stat().st_ino
+            m.trust(admin, b"one", enroll=True)
+            self.assertEqual(key.stat().st_ino, inode)
+            with self.assertRaises(ValueError):
+                m.trust(admin, b"two", enroll=True)
+            self.assertEqual(key.read_bytes(), b"one")
+
+    def test_setup_requires_unambiguous_tag_and_key(self):
+        for args in ([], ["--release-tag", "v0.7"], ["--release-tag", "v0.7"]*2,
+                     ["--release-tag", "v0.7", "--installer-key", "relative"]):
+            with self.assertRaises(ValueError):
+                m.verify_launcher(admin, args, m.HOME / "install.pyz")

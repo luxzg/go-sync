@@ -17,8 +17,11 @@ async function checkApproval(page) {
 
   await button('Disable approval').click();
   await button('Confirm and disable approval').click();
+  const disabled = page.getByRole('heading', { name: 'Chain approval is off' });
+  // Wait for the redirected document before testing persistence across reloads.
+  await disabled.waitFor({ timeout: 5000 });
   await page.reload();
-  assert(await page.getByRole('heading', { name: 'Chain approval is off' }).isVisible());
+  assert(await disabled.isVisible());
   assert(!await page.getByRole('button', { name: 'Approve chain' }).isVisible());
   await button('Enable approval').click();
   assert(await enabled.isVisible());

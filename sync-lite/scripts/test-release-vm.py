@@ -3,10 +3,10 @@
 
 check    Inspect local prerequisites only. KVM optional; TCG is slower.
 prepare  Cache one checksum-pinned Debian cloud image in .release-vm/.
-fixtures Offline: build 0.6.1, the working tree and a version-only update.
+fixtures Offline: build pinned 0.6.1 and alpha.1, plus working-tree alpha.2.
          Sign with a disposable Ed25519 key. Needs cached Go modules.
-test     Offline: fresh + CLI update and adoption + web update in separate
-         guests. The TLS mirror, DNS overrides and trust changes are guest-only.
+test     Offline: alpha.1 CLI/web updates and alpha.2 launcher fresh/adoption
+         in four guests. TLS, DNS and trust changes are guest-only. Requires guest curl.
 
 Supply only synthetic inputs in .release-vm/vm-fixtures (see FIXTURES).
 Directories must be owned by the caller; no group/world-writable inputs.
@@ -14,8 +14,10 @@ The fixture public key authenticates a test build, not a production release.
 No guest output is forwarded. Each guest expires after 15 minutes.
 """
 
+from contextlib import contextmanager
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -34,6 +36,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".release-vm"
 LEGACY_COMMIT = "615e79e4eca69e4069c26e604f0e2b269d5406df"
+ALPHA1_COMMIT = "ba59266afe8f9eb5cd17629236735e3742945b64"
 VERSION = "0.7-alpha.1"
 NEXT = "0.7-alpha.2"
 UPDATE = f"sync-lite-{NEXT}-linux-amd64.tar.gz"
@@ -57,7 +60,11 @@ INITIAL = {
     "legacy.service": 16384,
     "legacy-admin": MIB,
 }
-FIXTURES = {**INITIAL, UPDATE: 64 * MIB, "release.json": 128 * 1024, "release.sig": 64}
+PREVIOUS = {**INITIAL, UPDATE: 64 * MIB, "release.json": 128 * 1024, "release.sig": 64}
+INSTALLER = "sync-lite-install-linux-amd64.pyz"
+LAUNCH = {"first-install.sh": MIB, "first-install.sh.sig": 64, INSTALLER: 64 * MIB,
+          INSTALLER + ".sig": 64, INSTALLER + ".url.sig": 64}
+FIXTURES = {**PREVIOUS, **LAUNCH}
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent"}
 TOOLS = ("qemu-system-x86_64", "qemu-img", "ssh", "ssh-keygen", "genisoimage",
          "curl", "timeout", "git", "openssl", "readelf")
@@ -121,17 +128,22 @@ def prepare():
     print("Debian image SHA-512 verified.")
 
 
-def legacy_source(work):
-    """Export only public build inputs and two installation files, never a checkout."""
-    src = work / "baseline"
+def archived_source(work, revision):
+    """Export only pinned public build and packaging inputs, never a checkout."""
+    require(revision in (LEGACY_COMMIT, ALPHA1_COMMIT), "Unexpected baseline")
+    src = work / revision
     src.mkdir()
     paths = ["go.mod", "go.sum", "sync-lite/go.mod", "sync-lite/go.sum",
              "sync-lite/" + UNIT, "sync-lite/" + ADMIN]
+    if revision == ALPHA1_COMMIT:
+        paths.extend("sync-lite/scripts/" + name for name in (
+            "release_signing.py", "sync_lite_delivery.py", "sync_lite_setup.py",
+            "sync_lite_maintenance.py"))
     paths.extend(f":(glob){name}/*.go" for name in (
         "auth", "cache", "command", "datastore", "schema/protobuf/sync_pb", "sync-lite"))
-    archive = work / "baseline.tar"
+    archive = work / (revision + ".tar")
     subprocess.run(["git", "archive", "--format=tar", f"--output={archive}",
-                    LEGACY_COMMIT, "--", *paths, ":(exclude,glob)**/*_test.go"],
+                    revision, "--", *paths, ":(exclude,glob)**/*_test.go"],
                    cwd=ROOT.parent, env=dict(ENV, GIT_CONFIG_NOSYSTEM="1", GIT_OPTIONAL_LOCKS="0",
                                             GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0"),
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -154,22 +166,14 @@ def build_binary(work, source, output, version):
     main = source / "main.go"
     content = main.read_text()
     match = re.search(r'^\s*version\s*=\s*"([^"]+)"\s*$', content, re.M)
-    expected = VERSION if version == NEXT else version
-    require(match and match[1] == expected, f"Expected sync-lite {expected} sources")
-    flags = []
-    if version == NEXT:
-        replacement = work / "next.go"
-        replacement.write_text(content[:match.start(1)] + NEXT + content[match.end(1):])
-        overlay = work / "overlay.json"
-        overlay.write_text(json.dumps({"Replace": {str(main): str(replacement)}}))
-        flags = [f"-overlay={overlay}"]
+    require(match and match[1] == version, f"Expected sync-lite {version} sources")
     env = dict(ENV, GOENV="off", GOWORK="off", GOTOOLCHAIN="local", GOOS="linux",
                GOARCH="amd64", GOAMD64="v1", CGO_ENABLED="0", GOPROXY="off",
                GOMODCACHE=str(Path.home() / "go/pkg/mod"), GOCACHE=str(work / "go-cache"),
                GOPATH=str(work / "go"), GOTMPDIR=str(work), GOTELEMETRY="off")
     # Avoid VCS discovery in the working tree. These are never publishable artifacts.
     subprocess.run([SDK, "build", "-trimpath", "-buildvcs=false", "-mod=readonly",
-                    *flags, "-o", output, "."], cwd=source, env=env, stdin=subprocess.DEVNULL,
+                    "-o", output, "."], cwd=source, env=env, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600, check=True)
     info = subprocess.check_output([SDK, "version", "-m", output], env=env,
                                    stderr=subprocess.DEVNULL, timeout=30)
@@ -180,40 +184,67 @@ def build_binary(work, source, output, version):
     require(b"(NEEDED)" not in linkage, "VM binary has dynamic dependencies")
 
 
-def signed_build(work, files, version, secret, public):
+@contextmanager
+def alpha1_signer(source):
+    # The pinned package() and verify() import delivery by its unqualified name.
+    # Never put the archive on sys.path or leave its modules in the current build.
+    def load(name):
+        spec = importlib.util.spec_from_file_location(
+            "_vm_alpha1_" + name, source / "scripts" / (name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    previous = sys.modules.get("sync_lite_delivery")
+    sys.modules["sync_lite_delivery"] = load("sync_lite_delivery")
+    try:
+        yield load("release_signing")
+    finally:
+        if previous is None:
+            sys.modules.pop("sync_lite_delivery", None)
+        else:
+            sys.modules["sync_lite_delivery"] = previous
+
+
+def signed_build(work, source, signer, version, secret, public):
     import release_artifacts
-    import release_signing
 
     binary = work / "sync-lite"
-    build_binary(work, ROOT, binary, version)
+    build_binary(work, source, binary, version)
     prefix = f"sync-lite-{version}-linux-amd64"
     archive = work / (prefix + ".tar.gz")
     entries = [(prefix + "/sync-lite", binary.read_bytes(), 0o755)]
-    entries.extend((prefix + "/" + name, data, 0o755 if name == ADMIN else 0o644)
-                   for name, data in files.items())
+    for name in [UNIT, *("scripts/" + module for module in signer.MODULES)]:
+        path = source / name
+        require(not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= MIB,
+                f"Missing or invalid installer input: {name}")
+        entries.append((prefix + "/" + name, path.read_bytes(), 0o755 if name == ADMIN else 0o644))
     release_artifacts.write_archive(archive, entries)
     # Use a content-derived synthetic revision, not the commit of a different tree.
-    revision = release_artifacts.sha(archive)[:40]
+    revision = ALPHA1_COMMIT if version == VERSION else release_artifacts.sha(archive)[:40]
     signed = work / version
     signed.mkdir()
-    release_signing.package(archive, version, revision, signed, secret, public)
+    signer.package(archive, version, revision, signed, secret, public)
+    require((signed / "release.pub").read_bytes() == public.read_bytes(), "VM key mismatch")
     return signed
 
 
-def installer_fixture(work, files, inputs):
+def installer_fixture(work, inputs):
     import release_signing
 
     public = work / "test.pub"
     secret = work / "test.key"
     run(work, "openssl", "genpkey", "-algorithm", "ED25519", "-out", secret)
     run(work, "openssl", "pkey", "-in", secret, "-pubout", "-out", public)
-    signed = signed_build(work, files, VERSION, secret, public)
+    baseline = archived_source(work, ALPHA1_COMMIT)
+    with alpha1_signer(baseline) as signer:
+        signed = signed_build(work, baseline, signer, VERSION, secret, public)
     for suffix in ("", ".sig"):
-        (signed / (release_signing.INSTALLER + suffix)).rename(inputs / ("installer.pyz" + suffix))
+        (signed / (INSTALLER + suffix)).rename(inputs / ("installer.pyz" + suffix))
     (signed / "release.pub").rename(inputs / "release.pub")
-    print(f"Building and signing synthetic {NEXT} update...", flush=True)
-    update = signed_build(work, files, NEXT, secret, public)
-    for name in ("release.json", "release.sig"):
+    print(f"Building and signing working-tree {NEXT} update and launcher...", flush=True)
+    update = signed_build(work, ROOT, release_signing, NEXT, secret, public)
+    for name in ("release.json", "release.sig", *LAUNCH):
         (update / name).rename(inputs / name)
     (work / UPDATE).rename(inputs / UPDATE)
 
@@ -229,7 +260,7 @@ def publish_fixtures(inputs):
         inputs.rename(dest)
         return
     directory(dest)
-    require({p.name for p in dest.iterdir()} in (set(), set(INITIAL), set(FIXTURES)),
+    require({p.name for p in dest.iterdir()} in (set(), set(INITIAL), set(PREVIOUS), set(FIXTURES)),
             "Refusing to overwrite an unexpected fixture directory")
     for path in dest.iterdir():
         regular(path, FIXTURES[path.name])
@@ -245,28 +276,19 @@ def publish_fixtures(inputs):
 def fixtures():
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(ROOT / "scripts"))
-    import release_signing
-
     require(os.access(SDK, os.X_OK), "Missing SDK: ~/sdk/go1.27.5/bin/go")
     require(shutil.disk_usage(CACHE).free >= 3 * 1024 * MIB, "Need 3 GiB free to build fixtures")
-    names = [UNIT, *("scripts/" + module for module in release_signing.MODULES)]
-    files = {}
-    for name in names:
-        path = ROOT / name
-        require(not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= MIB,
-                f"Missing or invalid installer input: {name}")
-        files[name] = path.read_bytes()
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
         work = Path(tmp)
         inputs = work / "outputs"
         inputs.mkdir(mode=0o700)
         print("Building static 0.6.1 from the pinned archive...", flush=True)
-        legacy = legacy_source(work)
+        legacy = archived_source(work, LEGACY_COMMIT)
         build_binary(work, legacy, inputs / "legacy", "0.6.1")
         shutil.copyfile(legacy / UNIT, inputs / "legacy.service")
         shutil.copyfile(legacy / ADMIN, inputs / "legacy-admin")
         print(f"Building and signing the {VERSION} VM installer...", flush=True)
-        installer_fixture(work, files, inputs)
+        installer_fixture(work, inputs)
         publish_fixtures(inputs)
     print("Synthetic VM fixtures ready; disposable signing key removed.")
 
@@ -366,7 +388,11 @@ STAGE = r"""
 test "$(id -u)" != 0
 sudo -n cloud-init status --wait
 sudo -n mount -o ro,nosuid,nodev,noexec /dev/vdb /mnt
-sudo -n install -d -m 0755 /tmp/release-vm /etc/sync-lite-trust
+sudo -n install -d -m 0755 /tmp/release-vm
+"""
+
+PIN_ALPHA1 = r"""
+sudo -n install -d -m 0755 /etc/sync-lite-trust
 cd /tmp/release-vm
 sudo -n install -m 0644 /mnt/installer.pyz /mnt/installer.pyz.sig /mnt/release.pub .
 sudo -n install -m 0644 release.pub /etc/sync-lite-trust/release.pub
@@ -439,6 +465,10 @@ probe "$version"
 VERIFY = r"""
 probe "$version"
 systemctl is-active --quiet sync-lite-maintenance.socket
+key=/etc/sync-lite-trust/release.pub
+sudo -n test ! -L "$key"
+test "$(sudo -n stat -c '%u:%a' "$key")" = 0:644
+sudo -n cmp /mnt/release.pub "$key"
 sudo -n /usr/local/sbin/sync-lite-admin status | /usr/bin/python3 -I -c '
 import json, sys
 status = json.load(sys.stdin)
@@ -469,7 +499,7 @@ before = Path("/tmp/release-vm")
 backup, = Path("/var/backups/sync-lite").glob("pre-" + sys.argv[1] + ".*")
 if (backup / "INCOMPLETE").exists():
     raise SystemExit(1)
-if sys.argv[1] == "0.7-alpha.1":
+if not (before / "binary").exists():
     binary, admin = "/mnt/legacy", "/mnt/legacy-admin"
 else:
     binary, admin = before / "binary", before / "admin"
@@ -523,7 +553,9 @@ routes = {
     ("api.github.com", api + "?per_page=50&page=1"): json.dumps([release]).encode(),
     ("api.github.com", api + "/tags/v" + version): json.dumps(release).encode(),
 }
-for name in ("release.json", "release.sig", archive):
+installer = "sync-lite-install-linux-amd64.pyz"
+for name in ("release.json", "release.sig", archive, "release.pub", "first-install.sh",
+             "first-install.sh.sig", installer, installer + ".url.sig", installer + ".sig"):
     routes["github.com", "/luxzg/go-sync/releases/download/v" + version + "/" + name] = (
         Path("/mnt") / name).read_bytes()
 
@@ -535,6 +567,10 @@ class Mirror(BaseHTTPRequestHandler):
         data = routes.get((self.headers.get("Host"), self.path))
         if data is None:
             return self.send_error(404)
+        if self.path.endswith("/" + installer):
+            Path("served-installer").touch()
+        if self.path.endswith("/" + installer + ".url.sig"):
+            Path("served-url-signature").touch()
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -563,7 +599,25 @@ for host in ("api.github.com", "github.com"):
     else:
         raise SystemExit(1)
 PY
-sudo -n /usr/local/sbin/sync-lite-admin channel testing
+"""
+
+GET_LAUNCHER = r"""
+cd /tmp/release-vm
+tag=v0.7-alpha.2
+sudo -n /usr/bin/curl -q -fsSLO --proto "=https" --max-redirs 3 --max-time 60 \
+        --max-filesize 65536 --fail-early \
+        "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" || exit 1
+"""
+
+CHECK_LAUNCHER = r"""
+cd /tmp/release-vm
+for asset in release.pub first-install.sh first-install.sh.sig; do
+    sudo -n cmp "/mnt/$asset" "$asset"
+done
+sudo -n openssl pkeyutl -verify -rawin -pubin -inkey release.pub \
+    -in first-install.sh -sigfile first-install.sh.sig
+test ! -e /etc/sync-lite-trust
+test ! -L /etc/sync-lite-trust
 """
 
 WEB_CONFIG = r"""
@@ -692,23 +746,37 @@ test "$(cat invocation)" != "$(systemctl show sync-lite.service -p InvocationID 
 """
 
 
-def steps(adopt):
-    yield "guest preparation and signature", STAGE
+def steps(adopt, bootstrap=False):
+    yield "guest preparation", STAGE
+    if not bootstrap:
+        yield "pin key and verify alpha.1 installer", PIN_ALPHA1
     if adopt:
         yield "legacy service and synthetic database", "version=0.6.1\n" + LEGACY + SEED_ROW
         answers = "y\n"  # No CHAIN_REVIEW, just confirm adoption.
     else:
         # Admin off, default mode and port, acknowledge HTTP, testing, confirm.
         answers = "\n\n\ny\ny\ny\n"
+    if bootstrap:
+        yield "guest-only TLS release mirror", MIRROR
+        yield "download launcher, signature and key", GET_LAUNCHER
+        yield "check downloads, launcher signature and absent trust", CHECK_LAUNCHER
+        command = f"bash first-install.sh v{NEXT}"
+    else:
+        command = "/usr/bin/python3 -I installer.pyz"
     yield "signed installer", (
-        "cd /tmp/release-vm\nsudo -n /usr/bin/python3 -I installer.pyz <<'ANSWERS'\n"
-        + answers + "ANSWERS\n"
-    )
+        f"cd /tmp/release-vm\nsudo -n {command} <<'ANSWERS'\n" + answers + "ANSWERS\n")
+    if bootstrap:
+        yield "confirm both launcher downloads", (
+            "test -f /tmp/release-vm/served-installer\ntest -f /tmp/release-vm/served-url-signature")
     channel = "stable" if adopt else "testing"
-    checks = f"version={VERSION}\nchannel={channel}\n" + VERIFY + (VERIFY_BACKUP if adopt else "")
-    yield "status, identity and persistence", checks
+    version = NEXT if bootstrap else VERSION
+    checks = f"version={version}\nchannel={channel}\n" + VERIFY + (VERIFY_BACKUP if adopt else "")
+    yield "status, identity, persisted key and data", checks
     yield "restart and recheck", RESTART + checks
-    yield "guest-only TLS release mirror and testing channel", MIRROR
+    if bootstrap:
+        return
+    yield "guest-only TLS release mirror", MIRROR
+    yield "select testing channel", "sudo -n /usr/local/sbin/sync-lite-admin channel testing"
     if adopt:
         yield "enable HTTPS LAN admin and web updates", WEB_CONFIG
     else:
@@ -725,7 +793,7 @@ def steps(adopt):
     yield "restart updated service and recheck", RESTART + checks
 
 
-def exercise(work, inputs, accel, adopt):
+def exercise(work, inputs, accel, adopt, bootstrap=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -737,7 +805,7 @@ def exercise(work, inputs, accel, adopt):
                           start_new_session=True, **QUIET)
     try:
         wait_for_boot(vm, work, client)
-        for stage, script in steps(adopt):
+        for stage, script in steps(adopt, bootstrap):
             print(f"  {stage}", flush=True)
             result = subprocess.run([*client, "/bin/bash -seu -o pipefail"], cwd=work,
                                     input=(PROBE + script).encode("ascii"), timeout=240, **QUIET)
@@ -757,12 +825,14 @@ def test(accel):
     require(shutil.disk_usage(CACHE).free >= 7 * 1024 * MIB, "Need 7 GiB free for disposable VM")
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
         inputs = snapshot(Path(tmp))
-        for scenario in ("fresh", "adoption"):
+        for scenario, adopt, bootstrap in (
+                ("fresh-cli", False, False), ("adoption-web", True, False),
+                ("launcher-fresh", False, True), ("launcher-adoption", True, True)):
             verify_image(CACHE / IMAGE)
             print(f"Booting {scenario} guest...", flush=True)
             work = Path(tmp) / scenario
             work.mkdir()
-            exercise(work, inputs, accel, scenario == "adoption")
+            exercise(work, inputs, accel, adopt, bootstrap)
             shutil.rmtree(work)
             print(f"{scenario}: passed", flush=True)
 

@@ -5,6 +5,10 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- 2026-12-16: replaced manual public-key placement and installer setup
+  with the version-independent signed launcher for 0.7-alpha.2.
+  [VM test results](MAINTENANCE.md) are separate from operator deployment.
+
 - 2026-12-16: the operator reported upgrading from 0.6 to 0.6.1 with
   the backup-first helper. Desktop and Android showed each other's new
   tabs with the existing approval intact. No broader retest was reported.

@@ -23,6 +23,7 @@ GO_VERSION = "go1.27.5"
 GO = Path.home() / "sdk" / GO_VERSION / "bin/go"
 # SHA-256 of the exact PEM bytes. Do not derive trust from the download checksums.
 PUBLIC_KEY_SHA256 = "9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628"
+LAUNCHER_SHA256 = release_signing.LAUNCHER_SHA256
 TARGETS = {
     "modernc": ("amd64", False),
     "mattn": ("amd64", True),
@@ -32,7 +33,7 @@ TARGETS = {
 }
 DOCS = (
     "README.md", "DEVELOPMENT_SETUP.md", "MANUAL_TESTING.md", "CHANGELOG.md",
-    "RELEASE_NOTES_0.6.1.md",
+    "RELEASE_NOTES_0.7-alpha.1.md", "RELEASE_NOTES_0.6.1.md",
     "RELEASE_NOTES_0.6.md", "RELEASE_NOTES_0.5.md", "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
     "RELEASE_NOTES_0.6-alpha.1.md", "RELEASE_NOTES_0.6-alpha.2.md", "RELEASE_NOTES_0.6-alpha.3.md",
     "AGENTS.md", "TODO.md", "FINISHED_TASKS.md", "MAINTENANCE.md",
@@ -339,6 +340,8 @@ def verify(directory, revision, release):
     if signed:
         archive = directory / manifest["binaries"]["modernc"]["archive"]
         public = pinned_public(directory / "release.pub")
+        if sha(directory / release_signing.LAUNCHER) != LAUNCHER_SHA256:
+            raise ValueError("Launcher must match the reviewed public script")
         release_signing.verify(archive, release, revision, directory, public)
     print(f"PASS: release artifacts, checksums and source identity ({release}, {revision[:12]})")
 

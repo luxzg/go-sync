@@ -7,7 +7,7 @@ updates. [Chain review](#optional-chain-review) remains optional and off by
 default. No browser reset, new chain or reapproval is required. See the
 [release notes](RELEASE_NOTES_0.6.1.md) and [changelog](CHANGELOG.md).
 
-**Testing 0.7-alpha.1?** Use the [signed installer preview](#signed-installer-preview)
+**Testing 0.7-alpha.2?** Use the [signed installer preview](#signed-installer-preview)
 for first install, adoption and manual updates from the LAN admin page or CLI.
 
 This is a fork of https://github.com/brave/go-sync.
@@ -21,10 +21,14 @@ and [experimental MIPS build option](#experimental-mips-build).
 
 ## Signed Installer Preview
 
-**0.7-alpha.1 is for testing.** For stable 0.6.1 use the instructions below.
+**0.7-alpha.2 is for testing.** For stable 0.6.1 use the instructions below.
 The preview manages the static modernc build only, on Debian/Ubuntu x86-64
 with systemd, Python 3.10+, OpenSSL 3 and CA certificates. Use a disposable
 host first. Keep both ports private. No Go, GitHub account or Docker required.
+
+**Already managed by alpha.1?** Skip the launcher. Run
+`sudo /usr/local/sbin/sync-lite-admin channel testing`, then follow
+[Later Updates](#later-updates). No key or chain changes are needed.
 
 ### First Install Or Adoption
 
@@ -34,27 +38,24 @@ installer with the older single-file helper, replace just the binary, or
 restore a database over newer writes. Custom layouts and other targets
 should stay on the manual path.
 
-**Download, verify and run once.** Confirm the public key fingerprint below
-through an independent trusted channel first. Open a root shell with
-`sudo -i`, then paste these lines together. The installer detects whether
-this is a fresh install or an upgrade.
+**Download, verify and run once.** Use Bash and curl. Confirm the public-key
+fingerprint below through an independent trusted channel first. Open a root
+shell with `sudo -i`, then paste these six lines together:
 
 ```bash
-base=https://github.com/luxzg/go-sync/releases/download/v0.7-alpha.1
+tag=v0.7-alpha.2
 cd "$(mktemp -d)" &&
-curl -q -fsSLO --proto '=https' --max-time 60 "$base/release.pub" &&
+curl -q -fsSLO --proto '=https' --max-redirs 3 --max-time 60 --max-filesize 65536 --fail-early "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" &&
 echo '9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628  release.pub' | sha256sum -c - &&
-curl -q -fsSL --proto '=https' --max-time 300 -o install.pyz "$base/sync-lite-install-linux-amd64.pyz" &&
-curl -q -fsSL --proto '=https' --max-time 60 -o install.sig "$base/sync-lite-install-linux-amd64.pyz.sig" &&
-openssl pkeyutl -verify -rawin -pubin -inkey release.pub -in install.pyz -sigfile install.sig &&
-mkdir -m 0755 /etc/sync-lite-trust && install -m 0644 release.pub /etc/sync-lite-trust/release.pub &&
-/usr/bin/python3 -I install.pyz
+openssl pkeyutl -verify -rawin -pubin -inkey release.pub -in first-install.sh -sigfile first-install.sh.sig &&
+bash first-install.sh "$tag"
 ```
 
-Stop on any error. If you already provisioned the trusted key, replace the
-`mkdir` line with `cmp release.pub /etc/sync-lite-trust/release.pub &&`.
-Never overwrite an existing key. Type `exit` when done.
-For subsequent releases use [Later Updates](#later-updates) instead.
+Stop on any error. The signed launcher fetches the installer for the exact tag
+and checks its signature before starting the wizard. The wizard asks before
+installing or adopting an existing server. A conflicting trust key stops setup.
+Type `exit` when done. Keep a verified copy of `first-install.sh` if you
+want to reuse it for another host. It is not tied to this version.
 
 On a fresh install, choose whether to enable the admin UI and web updates.
 For HTTPS, provide a matching certificate and key accessible to the service
@@ -204,7 +205,7 @@ Upstream repository changes are reviewed separately from release tags. See the
 
 ## Version
 - Stable version: `0.6.1` (2026-12-13).
-- Development: [0.7-alpha.1](RELEASE_NOTES_0.7-alpha.1.md). See [field results](#validation-results-real-device-testing).
+- Development: [0.7-alpha.2](RELEASE_NOTES_0.7-alpha.2.md). See [field results](#validation-results-real-device-testing).
 
 Documentation updates do not change the binary version. Minor versions count upward as
 integers, so `0.9` is followed by `0.10`.

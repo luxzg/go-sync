@@ -15,7 +15,7 @@ chapter is authoritative for the tested server layout and Brave base URLs.
 | [MANUAL_TESTING.md](MANUAL_TESTING.md) | Operator procedure and success criteria, not proof it has been run |
 | [MAINTENANCE.md](MAINTENANCE.md), [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) | Dated versions, findings, implementation and validation evidence |
 | [CHANGELOG.md](CHANGELOG.md), [FINISHED_TASKS.md](FINISHED_TASKS.md) | Timeline and completed/deferred decisions; older branch/status statements remain historical |
-| [0.7 preview](RELEASE_NOTES_0.7-alpha.1.md), [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
+| [0.7 preview](RELEASE_NOTES_0.7-alpha.2.md), [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
 
 Later explicit decisions supersede older plans, not the historical record itself.
 The November master integration supersedes earlier candidate-branch instructions.
@@ -98,7 +98,7 @@ an integration boundary.
 
 **Last worked on:** Signed first install, adoption and on-demand CLI/LAN
 updates. Approval policy is independent of the admin listener.
-**Where we stopped:** 0.7-alpha.1 is the testing line. The operator reported
+**Where we stopped:** 0.7-alpha.2 adds a reusable signed first-install launcher. The operator reported
 running 0.6.1 with existing approval and two-way tab visibility.
 **Intended next steps:** Verify the public release path and subsequent
 signed update on a disposable standard host. Ask for field feedback before
@@ -328,8 +328,9 @@ From `sync-lite/`, use `./scripts/test-release-vm.py check`, then
 The helper uses disposable overlays, guest-only TLS and SSH credentials,
 an isolated release mirror and loopback SSH. No production service or
 browser state is used. It needs QEMU, genisoimage, OpenSSH, curl, OpenSSL,
-binutils and cached Go modules. KVM is preferred. The second version is
-a test overlay only; it is not a published release. Keep all VM inputs
+binutils and cached Go modules. KVM is preferred. Fixtures build the pinned
+0.6.1 and alpha.1 sources plus the working-tree candidate. Test both direct
+launcher installs and updates through the alpha.1 worker. Keep all VM inputs
 ignored and disposable. Changing the release version needs a fixture review.
 
 ## Release Artifact Preparation
@@ -349,8 +350,18 @@ signatures and exact installer contents without needing a private key.
 Keep signing credentials and independent offline backups private. The
 one-time `keygen` mode is not a routine build step. Do not regenerate keys
 or change the trust pin for a build failure. A new key requires a reviewed
-trust transition. Only the static amd64 installer and its release manifest
-are signed, not the experimental package or the entire GitHub asset list.
+trust transition. Signatures cover the launcher, static amd64 installer,
+its URL/digest record and the manifest, not the experimental package or
+entire GitHub asset list.
+
+Keep `scripts/first-install.sh` byte-identical across releases. Its SHA-256
+is pinned in `scripts/release_signing.py`. Changing the script, embedded
+public key or allowed origin requires explicit review, not a routine pin
+refresh. The launcher accepts one numeric release tag (including alpha.N).
+The Ed25519 `.url.sig` covers the canonical GitHub installer URL, newline,
+lowercase SHA-256 of the installer, newline. The wizard verifies the same
+record and the embedded tag and manifest before enrollment. Runtime updates
+do not download or invoke this launcher.
 
 With no arguments the helper prints usage only. These are fixed modes, not an
 arbitrary command or database wrapper. It selects `~/sdk/go1.27.5/bin/go` and the

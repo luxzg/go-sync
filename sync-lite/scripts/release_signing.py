@@ -16,7 +16,10 @@ PUBLIC = KEYS / "release.pub"
 CREDENTIALS = Path.home() / ".local/share/sync-lite-signing"
 PASS = CREDENTIALS / "release.pass"
 INSTALLER = "sync-lite-install-linux-amd64.pyz"
-ASSETS = ("release.json", "release.sig", "release.pub", INSTALLER, INSTALLER + ".sig")
+LAUNCHER = "first-install.sh"
+LAUNCHER_SHA256 = "eabbd3e8106efaf466ad4cc930e121ee4db88c5af2ad5b7dea42b0b5252d8cf2"
+ASSETS = ("release.json", "release.sig", "release.pub", INSTALLER, INSTALLER + ".sig",
+          INSTALLER + ".url.sig", LAUNCHER, LAUNCHER + ".sig")
 MODULES = ("sync-lite-admin.py", "sync_lite_setup.py", "sync_lite_maintenance.py", "sync_lite_delivery.py")
 
 
@@ -74,6 +77,20 @@ def keygen():
     print("Back up the encrypted release.key separately. Never distribute it or share the passphrase.")
 
 
+def launcher(public):
+    source = (ROOT / "scripts" / LAUNCHER).read_bytes()
+    require(hashlib.sha256(source).hexdigest() == LAUNCHER_SHA256, "Review launcher changes before signing")
+    start = source.index(b"-----BEGIN PUBLIC KEY-----")
+    end = source.index(b"\nPEM\n", start)
+    # Synthetic VM and packaging tests use the same launcher with a disposable key.
+    return source[:start] + public.read_bytes().rstrip(b"\n") + source[end:]
+
+
+def installer_record(tag, program):
+    url = f"https://github.com/luxzg/go-sync/releases/download/{tag}/{INSTALLER}"
+    return f"{url}\n{hashlib.sha256(program).hexdigest()}\n".encode("ascii")
+
+
 def installer(archive, manifest, signature, tag):
     # The outer signature authenticates the installer before launch. The
     # embedded signed release binds the exact same archive used by updates.
@@ -89,7 +106,7 @@ def installer(archive, manifest, signature, tag):
         for name in MODULES:
             member = f"{archive.name.removesuffix('.tar.gz')}/scripts/{name}"
             add(name.replace("-", "_"), tar.extractfile(member).read())
-        add("__main__.py", b"import sync_lite_admin as admin\nadmin.entry(['setup'])\n")
+        add("__main__.py", b"import sys, sync_lite_admin as admin\nadmin.entry(['setup', *sys.argv[1:]])\n")
     return output.getvalue()
 
 
@@ -108,6 +125,12 @@ def package(archive, version, revision, dest, secret, public):
     program = installer(archive, data, (dest / "release.sig").read_bytes(), tag)
     (dest / INSTALLER).write_bytes(program)
     sign_file(secret, dest / INSTALLER, dest / (INSTALLER + ".sig"))
+    (dest / LAUNCHER).write_bytes(launcher(public))
+    sign_file(secret, dest / LAUNCHER, dest / (LAUNCHER + ".sig"))
+    with tempfile.TemporaryDirectory() as work:
+        record = Path(work) / "record"
+        record.write_bytes(installer_record(tag, program))
+        sign_file(secret, record, dest / (INSTALLER + ".url.sig"))
     verify(archive, version, revision, dest, public)
 
 
@@ -125,5 +148,9 @@ def verify(archive, version, revision, dest, public):
             and data == delivery.make_manifest(version, revision, archive), "Release manifest mismatch")
     openssl("pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", public, "-in", dest / INSTALLER,
             "-sigfile", dest / (INSTALLER + ".sig"))
-    require((dest / INSTALLER).read_bytes() == installer(archive, data, signature, tag),
+    program = (dest / INSTALLER).read_bytes()
+    require(program == installer(archive, data, signature, tag),
             "Signed installer contents differ from the release")
+    require((dest / LAUNCHER).read_bytes() == launcher(public), "Unexpected first-install launcher")
+    delivery._signature((dest / LAUNCHER).read_bytes(), (dest / (LAUNCHER + ".sig")).read_bytes(), public)
+    delivery._signature(installer_record(tag, program), (dest / (INSTALLER + ".url.sig")).read_bytes(), public)

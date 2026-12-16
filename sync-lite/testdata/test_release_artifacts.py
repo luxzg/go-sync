@@ -138,7 +138,7 @@ class ReleaseArtifactTests(unittest.TestCase):
 
 
 class SignedPackagingTests(unittest.TestCase):
-    VERSION = "0.7-alpha.1"
+    VERSION = "0.7-alpha.2"
     REVISION = "ab" * 20
 
     def setUp(self):
@@ -213,6 +213,8 @@ class SignedPackagingTests(unittest.TestCase):
                              "-pubout", "-out", self.signing.PUBLIC)
         if pin_fixture:
             self.replace(release, "PUBLIC_KEY_SHA256", release.sha(self.signing.PUBLIC))
+            import hashlib
+            self.replace(release, "LAUNCHER_SHA256", hashlib.sha256(self.signing.launcher(self.signing.PUBLIC)).hexdigest())
         with patch.object(sys, "argv", ["release_artifacts.py", "sign"]):
             release.main()
 
@@ -276,6 +278,30 @@ class SignedPackagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "pinned PEM"):
                 self.sign(pin_fixture=False)
             package.assert_not_called()
+
+    def test_launcher_is_reusable_but_installer_signature_is_tag_bound(self):
+        self.sign()
+        launcher = self.dist / self.signing.LAUNCHER
+        self.assertNotIn(self.VERSION.encode(), launcher.read_bytes())
+        key = self.dist / "release.pub"
+        script_sig = (self.dist / (launcher.name + ".sig")).read_bytes()
+        with self.assertRaises(ValueError):
+            delivery._signature(launcher.read_bytes() + b"\n", script_sig, key)
+        program = (self.dist / self.signing.INSTALLER).read_bytes()
+        sig = (self.dist / (self.signing.INSTALLER + ".url.sig")).read_bytes()
+        for tag, data in [("v0.7-alpha.1", program), ("v" + self.VERSION, program + b"x")]:
+            with self.assertRaises(ValueError):
+                delivery._signature(self.signing.installer_record(tag, data), sig, key)
+
+    def test_launcher_rejects_bad_tag_before_downloading(self):
+        script = self.signing.ROOT / "scripts" / self.signing.LAUNCHER
+        # An empty argument list must fail safely even under nounset.
+        for args in ([], ["0.7"], ["v0.7/other"], ["v0.7", "v0.8"], ["v0.7-alpha.01"]):
+            with self.subTest(args=args):
+                proc = subprocess.run(["bash", script, *args], cwd=self.root, timeout=5,
+                                      capture_output=True, env={"PATH":"/usr/bin:/bin"})
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn(b"Usage:", proc.stderr)
 
     def test_published_key_is_not_a_trust_anchor(self):
         self.sign()

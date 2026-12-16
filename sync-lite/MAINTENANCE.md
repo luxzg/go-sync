@@ -1,5 +1,21 @@
 # Maintenance Record
 
+## 2026-12-16: 0.7-alpha.2 launcher validation
+
+Four isolated Debian 12 amd64 KVM guests passed: CLI and LAN web upgrades
+from pinned alpha.1 source, plus launcher installation on a fresh host and
+on 0.6.1. Both launcher runs used real curl, a guest-only HTTPS mirror and
+disposable signing keys. Checked enrollment, startup and restart, and
+verified retained backups and synthetic rows on upgrade. No live data.
+
+The database matrix passed 72 clean/WAL upgrade and rollback cases through
+alpha.1. Both SQLite smoke tests, Go checks, ShellCheck and 88 helper tests
+passed. The browser fixture initially attempted to reload during a redirect;
+after waiting for the new approval state, two runs passed. Govulncheck
+reported no findings on either backend using the December 11 database.
+No upstream or toolchain change. Public asset verification is a separate
+post-publication step. No operator deployment is assumed.
+
 ## 2026-12-16: 0.7-alpha.1 signed delivery
 
 Kept Go 1.27.5, the SQLite drivers and the parent revision unchanged.

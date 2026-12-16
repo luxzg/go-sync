@@ -5,6 +5,17 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.7-alpha.2 - 2026-12-16 20:39 CET (Europe/Zagreb)
+
+- Add a reusable signed `first-install.sh`. Pick one tag; the launcher
+  verifies the exact GitHub URL and installer digest before running setup.
+  The wizard enrolls trust after confirmation and preserves matching keys.
+- Keep alpha.1 managed upgrades on the CLI or LAN UI. No runtime protocol,
+  chain approval or SQLite schema changes. See the [installation guide](README.md#signed-installer-preview).
+- Exercise direct first install and 0.6.1 adoption as well as both alpha.1
+  update paths on disposable Debian guests. Pin the launcher checksum and
+  verify the documented download command during public release checks.
+
 ## docs - 2026-12-16 20:22 CET (Europe/Zagreb)
 
 - Shorten the one-time alpha.1 installer instructions while retaining key
