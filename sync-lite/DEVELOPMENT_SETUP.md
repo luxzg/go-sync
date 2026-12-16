@@ -15,7 +15,7 @@ chapter is authoritative for the tested server layout and Brave base URLs.
 | [MANUAL_TESTING.md](MANUAL_TESTING.md) | Operator procedure and success criteria, not proof it has been run |
 | [MAINTENANCE.md](MAINTENANCE.md), [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) | Dated versions, findings, implementation and validation evidence |
 | [CHANGELOG.md](CHANGELOG.md), [FINISHED_TASKS.md](FINISHED_TASKS.md) | Timeline and completed/deferred decisions; older branch/status statements remain historical |
-| [0.7 preview](RELEASE_NOTES_0.7-alpha.2.md), [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
+| [0.7 preview](RELEASE_NOTES_0.7-alpha.3.md), [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
 
 Later explicit decisions supersede older plans, not the historical record itself.
 The November master integration supersedes earlier candidate-branch instructions.
@@ -98,10 +98,10 @@ an integration boundary.
 
 **Last worked on:** Signed first install, adoption and on-demand CLI/LAN
 updates. Approval policy is independent of the admin listener.
-**Where we stopped:** 0.7-alpha.2 adds a reusable signed first-install launcher. The operator reported
-running 0.6.1 with existing approval and two-way tab visibility.
-**Intended next steps:** Verify the public release path and subsequent
-signed update on a disposable standard host. Ask for field feedback before
+**Where we stopped:** The operator adopted 0.7-alpha.2 from 0.6.1,
+retained approval and confirmed tab sync and manual update discovery.
+**Intended next steps:** Test the version-only update to 0.7-alpha.3
+from About & Updates. Ask for field feedback before
 stable promotion. See [preview](README.md#signed-installer-preview) and [TODO](TODO.md).
 
 Start a new pass by reading the current docs and checking Git state. Preserve
@@ -329,8 +329,8 @@ The helper uses disposable overlays, guest-only TLS and SSH credentials,
 an isolated release mirror and loopback SSH. No production service or
 browser state is used. It needs QEMU, genisoimage, OpenSSH, curl, OpenSSL,
 binutils and cached Go modules. KVM is preferred. Fixtures build the pinned
-0.6.1 and alpha.1 sources plus the working-tree candidate. Test both direct
-launcher installs and updates through the alpha.1 worker. Keep all VM inputs
+0.6.1 and alpha.2 sources plus the working-tree candidate. Test both direct
+launcher installs and updates through the alpha.2 worker. Keep all VM inputs
 ignored and disposable. Changing the release version needs a fixture review.
 
 ## Release Artifact Preparation

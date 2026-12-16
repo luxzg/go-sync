@@ -5,6 +5,13 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.7-alpha.3 - 2026-12-16 20:57 CET (Europe/Zagreb)
+
+- Version-only application update for testing the signed alpha.2 to alpha.3
+  upgrade through About & Updates. No sync, approval, storage or updater changes.
+- Point the release fixtures at the alpha.2 baseline. See the
+  [prerelease notes](RELEASE_NOTES_0.7-alpha.3.md).
+
 ## docs - 2026-12-16 20:44 CET (Europe/Zagreb)
 
 - Simplify the README to download the signed launcher in the current

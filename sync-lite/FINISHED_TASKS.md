@@ -5,6 +5,11 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- 2026-12-16: the operator reported direct 0.6.1 to 0.7-alpha.2 adoption,
+  verified backup and restart, retained approval, a successful manual check
+  on the testing channel and working tab sync. This did not yet exercise a
+  web-triggered installation or all sync categories.
+
 - 2026-12-16: replaced manual public-key placement and installer setup
   with the version-independent signed launcher for 0.7-alpha.2.
   [VM test results](MAINTENANCE.md) are separate from operator deployment.

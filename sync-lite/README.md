@@ -7,7 +7,7 @@ updates. [Chain review](#optional-chain-review) remains optional and off by
 default. No browser reset, new chain or reapproval is required. See the
 [release notes](RELEASE_NOTES_0.6.1.md) and [changelog](CHANGELOG.md).
 
-**Testing 0.7-alpha.2?** Use the [signed installer preview](#signed-installer-preview)
+**Testing 0.7-alpha.3?** Use the [signed installer preview](#signed-installer-preview)
 for first install, adoption and manual updates from the LAN admin page or CLI.
 
 This is a fork of https://github.com/brave/go-sync.
@@ -21,12 +21,12 @@ and [experimental MIPS build option](#experimental-mips-build).
 
 ## Signed Installer Preview
 
-**0.7-alpha.2 is for testing.** For stable 0.6.1 use the instructions below.
+**0.7-alpha.3 is for testing.** For stable 0.6.1 use the instructions below.
 The preview manages the static modernc build only, on Debian/Ubuntu x86-64
 with systemd, Python 3.10+, OpenSSL 3 and CA certificates. Use a disposable
 host first. Keep both ports private. No Go, GitHub account or Docker required.
 
-**Already managed by alpha.1?** Skip the launcher. Run
+**Already managed by alpha.1 or alpha.2?** Skip the launcher. Run
 `sudo /usr/local/sbin/sync-lite-admin channel testing`, then follow
 [Later Updates](#later-updates). No key or chain changes are needed.
 
@@ -45,7 +45,7 @@ shell with `sudo -i`. Use a private, trusted directory where `release.pub`,
 or links. Paste these five lines together:
 
 ```bash
-tag=v0.7-alpha.2
+tag=v0.7-alpha.3
 curl -q -fsSLO --proto '=https' --max-redirs 3 --max-time 60 --max-filesize 65536 --fail-early "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" &&
 echo '9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628  release.pub' | sha256sum -c - &&
 openssl pkeyutl -verify -rawin -pubin -inkey release.pub -in first-install.sh -sigfile first-install.sh.sig &&
@@ -206,7 +206,7 @@ Upstream repository changes are reviewed separately from release tags. See the
 
 ## Version
 - Stable version: `0.6.1` (2026-12-13).
-- Development: [0.7-alpha.2](RELEASE_NOTES_0.7-alpha.2.md). See [field results](#validation-results-real-device-testing).
+- Development: [0.7-alpha.3](RELEASE_NOTES_0.7-alpha.3.md). See [field results](#validation-results-real-device-testing).
 
 Documentation updates do not change the binary version. Minor versions count upward as
 integers, so `0.9` is followed by `0.10`.
@@ -952,6 +952,11 @@ database or installed service. The [maintenance record](MAINTENANCE.md) describe
 the checked scope and remaining limits.
 
 ## Validation Results (Real Device Testing)
+### December 2026: Version 0.7-alpha.2
+The operator upgraded directly from 0.6.1 using the signed launcher and
+confirmed the existing approval, tab sync and manual testing-channel check.
+This was not a full retest of all data types or a web-triggered update.
+
 ### December 2026: Version 0.6.1
 The operator upgraded from 0.6 with the backup-first helper. A new tab on
 each device appeared in the other device's history with LAN review enabled

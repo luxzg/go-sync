@@ -29,7 +29,7 @@ class ReleaseVMTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(vm.subprocess, "run") as build, \
                 patch.object(vm.subprocess, "check_output", side_effect=[metadata, b""]):
             work = Path(tmp)
-            (work / "main.go").write_text('version = "0.7-alpha.1"\n')
+            (work / "main.go").write_text('version = "0.7-alpha.2"\n')
             with self.assertRaises(RuntimeError):
                 vm.build_binary(work, work, work / "binary", "0.6.1")
             build.assert_not_called()
@@ -68,7 +68,7 @@ class ReleaseVMTests(unittest.TestCase):
                 "def keygen():\n    raise AssertionError\n")
             (scripts / "sync_lite_delivery.py").write_text("VERSION = 'pinned'\n")
             with self.assertRaisesRegex(RuntimeError, "stop"):
-                with vm.alpha1_signer(Path(tmp)) as signer:
+                with vm.baseline_signer(Path(tmp)) as signer:
                     self.assertEqual(signer.package(), "pinned")
                     raise RuntimeError("stop")
             self.assertIs(sys.modules["sync_lite_delivery"], current)
@@ -81,12 +81,12 @@ class ReleaseVMTests(unittest.TestCase):
 
         def fake_package(archive, version, revision, dest, secret, public):
             self.assertEqual(archive.name, f"sync-lite-{version}-linux-amd64.tar.gz")
-            self.assertEqual(revision, vm.ALPHA1_COMMIT if version == vm.VERSION else "c" * 40)
+            self.assertEqual(revision, vm.BASELINE_COMMIT if version == vm.VERSION else "c" * 40)
             self.assertEqual(secret, work / "test.key")
             self.assertEqual(public, work / "test.pub")
             archive.write_text(version)
             (dest / "release.pub").write_bytes(public.read_bytes())
-            assets = (vm.INSTALLER, vm.INSTALLER + ".sig") if version == vm.VERSION else vm.LAUNCH
+            assets = (vm.INSTALLER, vm.INSTALLER + ".sig", vm.INSTALLER + ".url.sig") if version == vm.VERSION else vm.LAUNCH
             for name in (*assets, "release.json", "release.sig"):
                 (dest / name).write_text(version)
 
@@ -94,10 +94,10 @@ class ReleaseVMTests(unittest.TestCase):
         modules = {"release_signing": signer, "release_artifacts": artifacts}
         with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, modules), \
                 patch.object(vm, "run") as commands, patch.object(vm, "build_binary") as build, \
-                patch.object(vm, "archived_source") as export, patch.object(vm, "alpha1_signer") as old, \
+                patch.object(vm, "archived_source") as export, patch.object(vm, "baseline_signer") as old, \
                 patch.object(vm, "ROOT", Path(tmp) / "current"):
             work = Path(tmp)
-            baseline = work / "alpha1"
+            baseline = work / "baseline"
             export.return_value = baseline
             old.return_value.__enter__.return_value = pinned
             for source in (baseline, vm.ROOT):
@@ -111,7 +111,7 @@ class ReleaseVMTests(unittest.TestCase):
             vm.installer_fixture(work, inputs)
             self.assertEqual(commands.call_args_list[0].args[1:5],
                              ("openssl", "genpkey", "-algorithm", "ED25519"))
-            export.assert_called_once_with(work, vm.ALPHA1_COMMIT)
+            export.assert_called_once_with(work, vm.BASELINE_COMMIT)
             old.assert_called_once_with(baseline)
             self.assertEqual([call.args[1] for call in build.call_args_list], [baseline, vm.ROOT])
             for call, source in zip(artifacts.write_archive.call_args_list, (baseline, vm.ROOT)):
@@ -129,7 +129,7 @@ class ReleaseVMTests(unittest.TestCase):
         for adopt in (False, True):
             steps = list(vm.steps(adopt))
             scripts = [script for _, script in steps]
-            self.assertIn(vm.PIN_ALPHA1, scripts)
+            self.assertIn(vm.PIN_BASELINE, scripts)
             self.assertNotIn(vm.GET_LAUNCHER, scripts)
             self.assertLess(scripts.index(vm.MIRROR), scripts.index(vm.BEFORE_UPDATE))
             self.assertEqual(vm.WEB_CONFIG in scripts, adopt)
@@ -147,7 +147,7 @@ class ReleaseVMTests(unittest.TestCase):
     def test_launcher_guests_enroll_their_own_key_and_recheck_after_restart(self):
         for adopt in (False, True):
             scripts = [script for _, script in vm.steps(adopt, bootstrap=True)]
-            self.assertNotIn(vm.PIN_ALPHA1, scripts)
+            self.assertNotIn(vm.PIN_BASELINE, scripts)
             self.assertNotIn(vm.WAIT_UPDATE, scripts)
             self.assertLess(scripts.index(vm.MIRROR), scripts.index(vm.GET_LAUNCHER))
             self.assertLess(scripts.index(vm.GET_LAUNCHER), scripts.index(vm.CHECK_LAUNCHER))
@@ -172,7 +172,7 @@ class ReleaseVMTests(unittest.TestCase):
                 (fixtures / name).write_bytes(b"old")
                 (fixtures / name).chmod(0o600)
             for index in range(3):
-                if index == 1:  # Previous nine-file cache, before launcher coverage.
+                if index == 1:  # Cache without launcher coverage.
                     for name in vm.LAUNCH:
                         (fixtures / name).unlink()
                 work = vm.CACHE / str(index)

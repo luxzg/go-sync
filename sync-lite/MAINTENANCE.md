@@ -1,5 +1,15 @@
 # Maintenance Record
 
+## 2026-12-16: 0.7-alpha.3 update rehearsal
+
+Only the application version changed from alpha.2. Disposable Debian 12
+amd64 guests updated from the tagged alpha.2 source through CLI and LAN
+web confirmation against a guest-only mirror. Both checked backup contents,
+the retained SQLite row and running identity across restart. The 78-case
+database matrix, Go checks, 88 helper tests, ShellCheck and browser fixture
+passed. Govulncheck reported no findings for either backend. The operator's
+alpha.2 field check is separate; real alpha.3 deployment is not assumed.
+
 ## 2026-12-16: 0.7-alpha.2 launcher validation
 
 Four isolated Debian 12 amd64 KVM guests passed: CLI and LAN web upgrades

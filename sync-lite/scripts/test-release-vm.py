@@ -3,9 +3,9 @@
 
 check    Inspect local prerequisites only. KVM optional; TCG is slower.
 prepare  Cache one checksum-pinned Debian cloud image in .release-vm/.
-fixtures Offline: build pinned 0.6.1 and alpha.1, plus working-tree alpha.2.
+fixtures Offline: build pinned 0.6.1 and alpha.2, plus working-tree alpha.3.
          Sign with a disposable Ed25519 key. Needs cached Go modules.
-test     Offline: alpha.1 CLI/web updates and alpha.2 launcher fresh/adoption
+test     Offline: alpha.2 CLI/web updates and alpha.3 launcher fresh/adoption
          in four guests. TLS, DNS and trust changes are guest-only. Requires guest curl.
 
 Supply only synthetic inputs in .release-vm/vm-fixtures (see FIXTURES).
@@ -36,9 +36,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".release-vm"
 LEGACY_COMMIT = "615e79e4eca69e4069c26e604f0e2b269d5406df"
-ALPHA1_COMMIT = "ba59266afe8f9eb5cd17629236735e3742945b64"
-VERSION = "0.7-alpha.1"
-NEXT = "0.7-alpha.2"
+BASELINE_COMMIT = "707bbb5b50f0247eb55c4b521fccc63ab7e7ab05"
+VERSION = "0.7-alpha.2"
+NEXT = "0.7-alpha.3"
 UPDATE = f"sync-lite-{NEXT}-linux-amd64.tar.gz"
 SDK = Path.home() / "sdk/go1.27.5/bin/go"
 UNIT = "deploy/sync-lite.service.example"
@@ -55,6 +55,7 @@ MIB = 1024**2
 INITIAL = {
     "installer.pyz": 128 * MIB,
     "installer.pyz.sig": 64,
+    "installer.pyz.url.sig": 64,
     "release.pub": 4096,
     "legacy": 128 * MIB,
     "legacy.service": 16384,
@@ -130,15 +131,15 @@ def prepare():
 
 def archived_source(work, revision):
     """Export only pinned public build and packaging inputs, never a checkout."""
-    require(revision in (LEGACY_COMMIT, ALPHA1_COMMIT), "Unexpected baseline")
+    require(revision in (LEGACY_COMMIT, BASELINE_COMMIT), "Unexpected baseline")
     src = work / revision
     src.mkdir()
     paths = ["go.mod", "go.sum", "sync-lite/go.mod", "sync-lite/go.sum",
              "sync-lite/" + UNIT, "sync-lite/" + ADMIN]
-    if revision == ALPHA1_COMMIT:
+    if revision == BASELINE_COMMIT:
         paths.extend("sync-lite/scripts/" + name for name in (
             "release_signing.py", "sync_lite_delivery.py", "sync_lite_setup.py",
-            "sync_lite_maintenance.py"))
+            "sync_lite_maintenance.py", "first-install.sh"))
     paths.extend(f":(glob){name}/*.go" for name in (
         "auth", "cache", "command", "datastore", "schema/protobuf/sync_pb", "sync-lite"))
     archive = work / (revision + ".tar")
@@ -185,12 +186,12 @@ def build_binary(work, source, output, version):
 
 
 @contextmanager
-def alpha1_signer(source):
+def baseline_signer(source):
     # The pinned package() and verify() import delivery by its unqualified name.
     # Never put the archive on sys.path or leave its modules in the current build.
     def load(name):
         spec = importlib.util.spec_from_file_location(
-            "_vm_alpha1_" + name, source / "scripts" / (name + ".py"))
+            "_vm_baseline_" + name, source / "scripts" / (name + ".py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
@@ -221,7 +222,7 @@ def signed_build(work, source, signer, version, secret, public):
         entries.append((prefix + "/" + name, path.read_bytes(), 0o755 if name == ADMIN else 0o644))
     release_artifacts.write_archive(archive, entries)
     # Use a content-derived synthetic revision, not the commit of a different tree.
-    revision = ALPHA1_COMMIT if version == VERSION else release_artifacts.sha(archive)[:40]
+    revision = BASELINE_COMMIT if version == VERSION else release_artifacts.sha(archive)[:40]
     signed = work / version
     signed.mkdir()
     signer.package(archive, version, revision, signed, secret, public)
@@ -236,10 +237,10 @@ def installer_fixture(work, inputs):
     secret = work / "test.key"
     run(work, "openssl", "genpkey", "-algorithm", "ED25519", "-out", secret)
     run(work, "openssl", "pkey", "-in", secret, "-pubout", "-out", public)
-    baseline = archived_source(work, ALPHA1_COMMIT)
-    with alpha1_signer(baseline) as signer:
+    baseline = archived_source(work, BASELINE_COMMIT)
+    with baseline_signer(baseline) as signer:
         signed = signed_build(work, baseline, signer, VERSION, secret, public)
-    for suffix in ("", ".sig"):
+    for suffix in ("", ".sig", ".url.sig"):
         (signed / (INSTALLER + suffix)).rename(inputs / ("installer.pyz" + suffix))
     (signed / "release.pub").rename(inputs / "release.pub")
     print(f"Building and signing working-tree {NEXT} update and launcher...", flush=True)
@@ -260,10 +261,12 @@ def publish_fixtures(inputs):
         inputs.rename(dest)
         return
     directory(dest)
-    require({p.name for p in dest.iterdir()} in (set(), set(INITIAL), set(PREVIOUS), set(FIXTURES)),
+    prior = f"sync-lite-{VERSION}-linux-amd64.tar.gz"
+    prior_files = (set(FIXTURES) - {UPDATE, "installer.pyz.url.sig"}) | {prior}
+    require({p.name for p in dest.iterdir()} in (set(), set(INITIAL), set(PREVIOUS), set(FIXTURES), prior_files),
             "Refusing to overwrite an unexpected fixture directory")
     for path in dest.iterdir():
-        regular(path, FIXTURES[path.name])
+        regular(path, FIXTURES[UPDATE if path.name == prior else path.name])
     previous = inputs.parent / "previous"
     dest.rename(previous)
     try:
@@ -391,13 +394,15 @@ sudo -n mount -o ro,nosuid,nodev,noexec /dev/vdb /mnt
 sudo -n install -d -m 0755 /tmp/release-vm
 """
 
-PIN_ALPHA1 = r"""
+PIN_BASELINE = r"""
 sudo -n install -d -m 0755 /etc/sync-lite-trust
 cd /tmp/release-vm
-sudo -n install -m 0644 /mnt/installer.pyz /mnt/installer.pyz.sig /mnt/release.pub .
+sudo -n install -m 0644 /mnt/installer.pyz /mnt/installer.pyz.sig /mnt/installer.pyz.url.sig /mnt/release.pub .
 sudo -n install -m 0644 release.pub /etc/sync-lite-trust/release.pub
 test "$(stat -c %u /etc/sync-lite-trust/release.pub)" = 0
 openssl pkeyutl -verify -rawin -pubin -inkey release.pub -in installer.pyz -sigfile installer.pyz.sig
+sudo -n install -d -m 0700 /tmp/release-vm/baseline
+sudo -n cp installer.pyz installer.pyz.url.sig release.pub baseline/
 """
 
 LEGACY = r"""
@@ -544,7 +549,7 @@ from pathlib import Path
 import json
 import ssl
 
-version = "0.7-alpha.2"
+version = "0.7-alpha.3"
 archive = f"sync-lite-{version}-linux-amd64.tar.gz"
 release = dict(id=2, name="sync-lite " + version, tag_name="v" + version,
                draft=False, prerelease=True, assets=[dict(name=archive)])
@@ -603,7 +608,7 @@ PY
 
 GET_LAUNCHER = r"""
 cd /tmp/release-vm
-tag=v0.7-alpha.2
+tag=v0.7-alpha.3
 sudo -n /usr/bin/curl -q -fsSLO --proto "=https" --max-redirs 3 --max-time 60 \
         --max-filesize 65536 --fail-early \
         "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" || exit 1
@@ -642,7 +647,7 @@ with Path("/etc/sync-lite/sync-lite.env").open("a") as f:
 PY
 sudo -n systemctl restart sync-lite.service
 tls=1
-probe 0.7-alpha.1
+probe 0.7-alpha.2
 """
 
 BEFORE_UPDATE = r"""
@@ -710,8 +715,8 @@ try:
         fields = Forms(page).forms[path]
         assert fields["csrf"]
         if action == "install":
-            archive = Path("/mnt/sync-lite-0.7-alpha.2-linux-amd64.tar.gz")
-            assert "0.7-alpha.2" in page and hashlib.sha256(archive.read_bytes()).hexdigest() in page
+            archive = Path("/mnt/sync-lite-0.7-alpha.3-linux-amd64.tar.gz")
+            assert "0.7-alpha.3" in page and hashlib.sha256(archive.read_bytes()).hexdigest() in page
             Path("request").write_text(fields["requestId"])
         page = request(path, fields, 303 if action == "install" else 200)
 except Exception:
@@ -728,7 +733,7 @@ deadline = time.monotonic() + 180
 while time.monotonic() < deadline:
     status = json.loads(subprocess.check_output(["/usr/local/sbin/sync-lite-admin", "status"], timeout=15))
     job = status["job"]
-    assert job["version"] == "0.7-alpha.2"
+    assert job["version"] == "0.7-alpha.3"
     if Path("request").exists():
         assert job["requestId"] == Path("request").read_text()
     if job["phase"] == "succeeded":
@@ -738,7 +743,7 @@ while time.monotonic() < deadline:
     time.sleep(2)
 else:
     raise SystemExit(1)
-name = "sync-lite-0.7-alpha.2-linux-amd64"
+name = "sync-lite-0.7-alpha.3-linux-amd64"
 with tarfile.open("/mnt/" + name + ".tar.gz", "r:gz") as archive:
     assert archive.extractfile(name + "/sync-lite").read() == Path("/usr/local/bin/sync-lite").read_bytes()
 PY
@@ -749,7 +754,7 @@ test "$(cat invocation)" != "$(systemctl show sync-lite.service -p InvocationID 
 def steps(adopt, bootstrap=False):
     yield "guest preparation", STAGE
     if not bootstrap:
-        yield "pin key and verify alpha.1 installer", PIN_ALPHA1
+        yield "pin key and verify alpha.2 installer", PIN_BASELINE
     if adopt:
         yield "legacy service and synthetic database", "version=0.6.1\n" + LEGACY + SEED_ROW
         answers = "y\n"  # No CHAIN_REVIEW, just confirm adoption.
@@ -762,7 +767,8 @@ def steps(adopt, bootstrap=False):
         yield "check downloads, launcher signature and absent trust", CHECK_LAUNCHER
         command = f"bash first-install.sh v{NEXT}"
     else:
-        command = "/usr/bin/python3 -I installer.pyz"
+        command = (f"/usr/bin/python3 -I /tmp/release-vm/baseline/installer.pyz --release-tag v{VERSION} "
+                   "--installer-key /tmp/release-vm/baseline/release.pub")
     yield "signed installer", (
         f"cd /tmp/release-vm\nsudo -n {command} <<'ANSWERS'\n" + answers + "ANSWERS\n")
     if bootstrap:
@@ -785,7 +791,7 @@ def steps(adopt, bootstrap=False):
     if adopt:
         yield "web login, check, review and confirm", WEB_UPDATE
     else:
-        yield "CLI check", "sudo -n /usr/local/sbin/sync-lite-admin check | grep -F 'Available: 0.7-alpha.2'"
+        yield "CLI check", "sudo -n /usr/local/sbin/sync-lite-admin check | grep -F 'Available: 0.7-alpha.3'"
         yield "CLI confirm update", "sudo -n /usr/local/sbin/sync-lite-admin update <<< y"
     yield "wait for successful job and verify replacement", WAIT_UPDATE
     checks = f"version={NEXT}\nchannel=testing\ntls={int(adopt)}\n" + VERIFY + VERIFY_BACKUP

@@ -33,7 +33,7 @@ TARGETS = {
 }
 DOCS = (
     "README.md", "DEVELOPMENT_SETUP.md", "MANUAL_TESTING.md", "CHANGELOG.md",
-    "RELEASE_NOTES_0.7-alpha.1.md", "RELEASE_NOTES_0.6.1.md",
+    "RELEASE_NOTES_0.7-alpha.2.md", "RELEASE_NOTES_0.7-alpha.1.md", "RELEASE_NOTES_0.6.1.md",
     "RELEASE_NOTES_0.6.md", "RELEASE_NOTES_0.5.md", "RELEASE_NOTES_0.4.md", "LEGACY_TOKENS.md", "AUDIT_REMEDIATION.md",
     "RELEASE_NOTES_0.6-alpha.1.md", "RELEASE_NOTES_0.6-alpha.2.md", "RELEASE_NOTES_0.6-alpha.3.md",
     "AGENTS.md", "TODO.md", "FINISHED_TASKS.md", "MAINTENANCE.md",
