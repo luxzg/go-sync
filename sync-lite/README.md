@@ -34,37 +34,27 @@ installer with the older single-file helper, replace just the binary, or
 restore a database over newer writes. Custom layouts and other targets
 should stay on the manual path.
 
-Download the [three installer files](https://github.com/luxzg/go-sync/releases/tag/v0.7-alpha.1)
-into an empty folder. Before trusting them, confirm the SHA-256 of the public
-PEM through a trusted channel independent of the download. The expected
-fingerprint is `9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628`.
-Never replace an existing trust key just because a download says to.
+**Download, verify and run once.** Confirm the public key fingerprint below
+through an independent trusted channel first. Open a root shell with
+`sudo -i`, then paste these lines together. The installer detects whether
+this is a fresh install or an upgrade.
 
 ```bash
-(
-  set -eu
-  base=https://github.com/luxzg/go-sync/releases/download/v0.7-alpha.1
-  app=sync-lite-install-linux-amd64.pyz
-  for f in release.pub "$app" "$app.sig"; do
-    curl -fL --proto '=https' --proto-redir '=https' -o "$f" "$base/$f"
-  done
-  trust=/etc/sync-lite-trust
-  work=$(sudo mktemp -d /var/tmp/sync-lite-install.XXXXXXXX)
-  sudo install -m 0600 release.pub "$app" "$app.sig" "$work/"
-  echo "9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628  $work/release.pub" | sudo sha256sum -c -
-  sudo openssl pkeyutl -verify -rawin -pubin -inkey "$work/release.pub" \
-    -in "$work/$app" -sigfile "$work/$app.sig"
-  if sudo test -e "$trust"; then
-    sudo cmp "$work/release.pub" "$trust/release.pub"
-  else
-    sudo mkdir -m 0755 "$trust"
-    sudo install -m 0644 "$work/release.pub" "$trust/release.pub"
-  fi
-  sudo /usr/bin/python3 -I "$work/$app"
-  sudo rm -- "$work/release.pub" "$work/$app" "$work/$app.sig"
-  sudo rmdir "$work"
-)
+base=https://github.com/luxzg/go-sync/releases/download/v0.7-alpha.1
+cd "$(mktemp -d)" &&
+curl -q -fsSLO --proto '=https' --max-time 60 "$base/release.pub" &&
+echo '9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628  release.pub' | sha256sum -c - &&
+curl -q -fsSL --proto '=https' --max-time 300 -o install.pyz "$base/sync-lite-install-linux-amd64.pyz" &&
+curl -q -fsSL --proto '=https' --max-time 60 -o install.sig "$base/sync-lite-install-linux-amd64.pyz.sig" &&
+openssl pkeyutl -verify -rawin -pubin -inkey release.pub -in install.pyz -sigfile install.sig &&
+mkdir -m 0755 /etc/sync-lite-trust && install -m 0644 release.pub /etc/sync-lite-trust/release.pub &&
+/usr/bin/python3 -I install.pyz
 ```
+
+Stop on any error. If you already provisioned the trusted key, replace the
+`mkdir` line with `cmp release.pub /etc/sync-lite-trust/release.pub &&`.
+Never overwrite an existing key. Type `exit` when done.
+For subsequent releases use [Later Updates](#later-updates) instead.
 
 On a fresh install, choose whether to enable the admin UI and web updates.
 For HTTPS, provide a matching certificate and key accessible to the service

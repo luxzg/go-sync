@@ -5,6 +5,11 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## docs - 2026-12-16 20:22 CET (Europe/Zagreb)
+
+- Shorten the one-time alpha.1 installer instructions while retaining key
+  and signature checks. Published binaries and signatures are unchanged.
+
 ## 0.7-alpha.1 - 2026-12-16 20:11 CET (Europe/Zagreb)
 
 - Separate optional LAN administration from chain approval. Preserve existing
