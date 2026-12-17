@@ -138,7 +138,7 @@ class ReleaseArtifactTests(unittest.TestCase):
 
 
 class SignedPackagingTests(unittest.TestCase):
-    VERSION = "0.7-alpha.3"
+    VERSION = "0.7-alpha.4"
     REVISION = "ab" * 20
 
     def setUp(self):

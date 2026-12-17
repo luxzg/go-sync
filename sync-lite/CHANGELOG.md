@@ -5,6 +5,13 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.7-alpha.4 - 2026-12-17 08:24 CET (Europe/Zagreb)
+
+- Bump only the application version for the [signed CLI upgrade test](RELEASE_NOTES_0.7-alpha.4.md).
+  No sync, approval, storage, installer or updater behavior changes.
+- Add alpha.3 to the database upgrade checks and use it as the VM baseline.
+  Record the operator's successful web upgrade to alpha.3 and subsequent resume.
+
 ## 0.7-alpha.3 - 2026-12-16 20:57 CET (Europe/Zagreb)
 
 - Version-only application update for testing the signed alpha.2 to alpha.3

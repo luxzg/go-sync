@@ -29,7 +29,7 @@ class ReleaseVMTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(vm.subprocess, "run") as build, \
                 patch.object(vm.subprocess, "check_output", side_effect=[metadata, b""]):
             work = Path(tmp)
-            (work / "main.go").write_text('version = "0.7-alpha.2"\n')
+            (work / "main.go").write_text('version = "0.7-alpha.3"\n')
             with self.assertRaises(RuntimeError):
                 vm.build_binary(work, work, work / "binary", "0.6.1")
             build.assert_not_called()
@@ -171,10 +171,12 @@ class ReleaseVMTests(unittest.TestCase):
             for name in vm.INITIAL:
                 (fixtures / name).write_bytes(b"old")
                 (fixtures / name).chmod(0o600)
-            for index in range(3):
+            for index in range(4):
                 if index == 1:  # Cache without launcher coverage.
                     for name in vm.LAUNCH:
                         (fixtures / name).unlink()
+                if index == 2:  # Complete fixture set from the previous release.
+                    (fixtures / vm.UPDATE).rename(fixtures / f"sync-lite-{vm.VERSION}-linux-amd64.tar.gz")
                 work = vm.CACHE / str(index)
                 work.mkdir()
                 inputs = work / "outputs"
@@ -182,12 +184,12 @@ class ReleaseVMTests(unittest.TestCase):
                 for name in vm.FIXTURES:
                     (inputs / name).write_text(str(index))
                     (inputs / name).chmod(0o600)
-                if index == 2:
+                if index == 3:
                     (fixtures / "unexpected").write_bytes(b"keep")
                     with self.assertRaises(RuntimeError):
                         vm.publish_fixtures(inputs)
                     self.assertEqual((fixtures / "unexpected").read_bytes(), b"keep")
-                    self.assertEqual((fixtures / "legacy").read_text(), "1")
+                    self.assertEqual((fixtures / "legacy").read_text(), "2")
                 else:
                     vm.publish_fixtures(inputs)
                     self.assertEqual((fixtures / "legacy").read_text(), str(index))

@@ -1,5 +1,18 @@
 # Maintenance Record
 
+## 2026-12-17: 0.7-alpha.4 CLI update rehearsal
+
+Four disposable Debian 12 amd64 KVM guests passed: CLI and LAN web
+updates from alpha.3, a fresh launcher install and adoption from 0.6.1.
+Tests used a guest-only mirror and disposable keys. Upgrade checks verified
+backup contents, a synthetic SQLite row and running identity after restart.
+No application change beyond the version; no migration from alpha.3.
+
+All 84 clean/WAL upgrade and reopen cases passed across 14 baselines.
+Go 1.27.5 checks, both race suites, ShellCheck, 88 helper tests and the
+browser fixture passed. Govulncheck 1.10.0 reported no findings for either
+backend (December 16 database). The operator CLI test is separate.
+
 ## 2026-12-16: 0.7-alpha.3 update rehearsal
 
 Only the application version changed from alpha.2. Disposable Debian 12

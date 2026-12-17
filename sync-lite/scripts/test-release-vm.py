@@ -3,9 +3,9 @@
 
 check    Inspect local prerequisites only. KVM optional; TCG is slower.
 prepare  Cache one checksum-pinned Debian cloud image in .release-vm/.
-fixtures Offline: build pinned 0.6.1 and alpha.2, plus working-tree alpha.3.
+fixtures Offline: build pinned 0.6.1 and alpha.3, plus working-tree alpha.4.
          Sign with a disposable Ed25519 key. Needs cached Go modules.
-test     Offline: alpha.2 CLI/web updates and alpha.3 launcher fresh/adoption
+test     Offline: alpha.3 CLI/web updates and alpha.4 launcher fresh/adoption
          in four guests. TLS, DNS and trust changes are guest-only. Requires guest curl.
 
 Supply only synthetic inputs in .release-vm/vm-fixtures (see FIXTURES).
@@ -36,9 +36,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".release-vm"
 LEGACY_COMMIT = "615e79e4eca69e4069c26e604f0e2b269d5406df"
-BASELINE_COMMIT = "707bbb5b50f0247eb55c4b521fccc63ab7e7ab05"
-VERSION = "0.7-alpha.2"
-NEXT = "0.7-alpha.3"
+BASELINE_COMMIT = "c0a3c87653431da9a880e00603c639d73a99d4a0"
+VERSION = "0.7-alpha.3"
+NEXT = "0.7-alpha.4"
 UPDATE = f"sync-lite-{NEXT}-linux-amd64.tar.gz"
 SDK = Path.home() / "sdk/go1.27.5/bin/go"
 UNIT = "deploy/sync-lite.service.example"
@@ -262,7 +262,7 @@ def publish_fixtures(inputs):
         return
     directory(dest)
     prior = f"sync-lite-{VERSION}-linux-amd64.tar.gz"
-    prior_files = (set(FIXTURES) - {UPDATE, "installer.pyz.url.sig"}) | {prior}
+    prior_files = (set(FIXTURES) - {UPDATE}) | {prior}
     require({p.name for p in dest.iterdir()} in (set(), set(INITIAL), set(PREVIOUS), set(FIXTURES), prior_files),
             "Refusing to overwrite an unexpected fixture directory")
     for path in dest.iterdir():
@@ -549,7 +549,7 @@ from pathlib import Path
 import json
 import ssl
 
-version = "0.7-alpha.3"
+version = "0.7-alpha.4"
 archive = f"sync-lite-{version}-linux-amd64.tar.gz"
 release = dict(id=2, name="sync-lite " + version, tag_name="v" + version,
                draft=False, prerelease=True, assets=[dict(name=archive)])
@@ -608,7 +608,7 @@ PY
 
 GET_LAUNCHER = r"""
 cd /tmp/release-vm
-tag=v0.7-alpha.3
+tag=v0.7-alpha.4
 sudo -n /usr/bin/curl -q -fsSLO --proto "=https" --max-redirs 3 --max-time 60 \
         --max-filesize 65536 --fail-early \
         "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" || exit 1
@@ -647,7 +647,7 @@ with Path("/etc/sync-lite/sync-lite.env").open("a") as f:
 PY
 sudo -n systemctl restart sync-lite.service
 tls=1
-probe 0.7-alpha.2
+probe 0.7-alpha.3
 """
 
 BEFORE_UPDATE = r"""
@@ -715,8 +715,8 @@ try:
         fields = Forms(page).forms[path]
         assert fields["csrf"]
         if action == "install":
-            archive = Path("/mnt/sync-lite-0.7-alpha.3-linux-amd64.tar.gz")
-            assert "0.7-alpha.3" in page and hashlib.sha256(archive.read_bytes()).hexdigest() in page
+            archive = Path("/mnt/sync-lite-0.7-alpha.4-linux-amd64.tar.gz")
+            assert "0.7-alpha.4" in page and hashlib.sha256(archive.read_bytes()).hexdigest() in page
             Path("request").write_text(fields["requestId"])
         page = request(path, fields, 303 if action == "install" else 200)
 except Exception:
@@ -733,7 +733,7 @@ deadline = time.monotonic() + 180
 while time.monotonic() < deadline:
     status = json.loads(subprocess.check_output(["/usr/local/sbin/sync-lite-admin", "status"], timeout=15))
     job = status["job"]
-    assert job["version"] == "0.7-alpha.3"
+    assert job["version"] == "0.7-alpha.4"
     if Path("request").exists():
         assert job["requestId"] == Path("request").read_text()
     if job["phase"] == "succeeded":
@@ -743,7 +743,7 @@ while time.monotonic() < deadline:
     time.sleep(2)
 else:
     raise SystemExit(1)
-name = "sync-lite-0.7-alpha.3-linux-amd64"
+name = "sync-lite-0.7-alpha.4-linux-amd64"
 with tarfile.open("/mnt/" + name + ".tar.gz", "r:gz") as archive:
     assert archive.extractfile(name + "/sync-lite").read() == Path("/usr/local/bin/sync-lite").read_bytes()
 PY
@@ -754,7 +754,7 @@ test "$(cat invocation)" != "$(systemctl show sync-lite.service -p InvocationID 
 def steps(adopt, bootstrap=False):
     yield "guest preparation", STAGE
     if not bootstrap:
-        yield "pin key and verify alpha.2 installer", PIN_BASELINE
+        yield "pin key and verify alpha.3 installer", PIN_BASELINE
     if adopt:
         yield "legacy service and synthetic database", "version=0.6.1\n" + LEGACY + SEED_ROW
         answers = "y\n"  # No CHAIN_REVIEW, just confirm adoption.
@@ -791,7 +791,7 @@ def steps(adopt, bootstrap=False):
     if adopt:
         yield "web login, check, review and confirm", WEB_UPDATE
     else:
-        yield "CLI check", "sudo -n /usr/local/sbin/sync-lite-admin check | grep -F 'Available: 0.7-alpha.3'"
+        yield "CLI check", "sudo -n /usr/local/sbin/sync-lite-admin check | grep -F 'Available: 0.7-alpha.4'"
         yield "CLI confirm update", "sudo -n /usr/local/sbin/sync-lite-admin update <<< y"
     yield "wait for successful job and verify replacement", WAIT_UPDATE
     checks = f"version={NEXT}\nchannel=testing\ntls={int(adopt)}\n" + VERIFY + VERIFY_BACKUP

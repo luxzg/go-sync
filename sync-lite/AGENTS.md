@@ -205,7 +205,7 @@ references are read-only guidance.
   clear payload guard, per-decision generation, backup validation, paging and
   key spelling checks on upstream updates. Documentation-only updates do not bump version.
 - The 0.7 series is in prerelease testing. Keep stable 0.6.1 until explicit
-  promotion approval. See [alpha notes](RELEASE_NOTES_0.7-alpha.3.md).
+  promotion approval. See [alpha notes](RELEASE_NOTES_0.7-alpha.4.md).
   Preserve opt-in administration independent from persisted chain policy;
   never implicitly open a protected installation. Web maintenance requires
   explicit permission. No background GitHub traffic. Keep CLI parity and

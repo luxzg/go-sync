@@ -5,6 +5,10 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- 2026-12-17: the operator confirmed the alpha.2 to alpha.3 web update,
+  verified backup status, matching versions and re-login. The service was
+  running and admin login worked after overnight suspend and resume.
+
 - 2026-12-16: the operator reported direct 0.6.1 to 0.7-alpha.2 adoption,
   verified backup and restart, retained approval, a successful manual check
   on the testing channel and working tab sync. This did not yet exercise a
