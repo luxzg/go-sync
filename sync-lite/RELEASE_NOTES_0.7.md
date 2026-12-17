@@ -12,10 +12,11 @@ all download signed files directly from the
 
 - **New server or standard 0.5, 0.6 or 0.6.1:** follow the
   [signed installer guide](https://github.com/luxzg/go-sync/blob/v0.7/sync-lite/README.md#signed-installer).
-  Back up existing installations first. The wizard detects a running
-  standard installation and offers to adopt it, keeping your database,
-  configuration, sync chain and approval decisions. Don't use the old
-  standalone script for this transition.
+  When upgrading a running standard installation, the wizard stops sync
+  and automatically creates and verifies a backup before replacing the
+  server. We recommend a separate backup as an extra precaution. Your
+  database, configuration, sync chain and approval decisions are preserved.
+  Don't use the old standalone script for this transition.
 - **Already on a managed 0.7 alpha:** skip setup. Both channels offer 0.7.
   Run `sudo /usr/local/sbin/sync-lite-admin update v0.7` or use **About &
   Updates** if web updates are enabled. Run
@@ -31,6 +32,9 @@ updates → Review update → Confirm update and restart** in the optional
 LAN-only HTTPS admin page. Both paths verify the signed release, briefly
 stop sync, verify a backup and check the restart. There are no scheduled
 update checks or unattended installs.
+
+[See the About & Updates page after a successful update to 0.7](https://github.com/luxzg/go-sync/blob/master/sync-lite/about-updates.png).
+The screenshot shows the optional `testing` channel. The default is `stable`.
 
 The admin page, web updates and chain approval are separate choices.
 Existing approvals are preserved. No Brave changes or chain reset needed.

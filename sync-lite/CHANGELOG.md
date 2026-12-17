@@ -5,6 +5,13 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## docs - 2026-12-17 09:17 CET (Europe/Zagreb)
+
+- Clarify that the signed installer creates and verifies a backup when
+  upgrading from 0.5, 0.6 or 0.6.1. A separate copy is an extra precaution.
+- Show [About & Updates](about-updates.png) after a successful update to 0.7
+  and record the shift to maintenance after this release.
+
 ## docs - 2026-12-17 09:00 CET (Europe/Zagreb)
 
 - Link the signed install and update source in the 0.7 release description.

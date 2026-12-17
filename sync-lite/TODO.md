@@ -6,6 +6,9 @@ Updated 2026-12-17 for `0.7`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
 Follow [AGENTS.md](AGENTS.md) before starting. See the [release notes](RELEASE_NOTES_0.7.md).
 
+After 0.7 the focus is maintenance, not new features. Aim for roughly monthly
+reviews of upstream and dependencies, with rebuilds as needed for Go security
+fixes or findings from our own reviews. Optional ideas below are not scheduled.
 Priorities below are planning, not blanket implementation or deployment approval.
 The accepted unrepaired historical-token decision is complete, not an unfinished
 0.4 repair task. Any future cursor/replay work requires a separate proposal and

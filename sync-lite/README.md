@@ -35,12 +35,16 @@ need a GitHub account. Keep both ports on a trusted network during setup.
 matching TLS certificate first. The wizard can also start a localhost-only
 test or leave the service stopped for later configuration.
 
-**Upgrading from 0.5, 0.6 or 0.6.1:** Keep the standard static service
-running for detection. First make an independent [consistent backup](#upgrading-safely)
-and pause scheduled restarts, certificate jobs and other database writers.
-Allow space for the backup and an extra database copy. The wizard will
-offer to adopt your installation. Do not use the old standalone updater,
-overwrite the binary first or rerun setup on an already managed server.
+**Upgrading from 0.5, 0.6 or 0.6.1:** The wizard stops sync and **automatically
+creates and verifies its own backup** before replacing the server. As an
+extra precaution, we recommend a separate [consistent backup](#upgrading-safely)
+before you start.
+
+Pause scheduled restarts, certificate jobs and other database writers. Make
+sure the standard static service is running when you launch the wizard so
+it can detect your installation. Allow space for the wizard's backup and an
+extra database copy. Do not use the old standalone updater, overwrite the
+binary first or rerun setup on an already managed server.
 
 **Download, verify and run once.** Use Bash and curl. Confirm the public-key
 fingerprint below through an independent trusted channel first. Open a root
@@ -121,6 +125,11 @@ sudo /usr/local/sbin/sync-lite-admin status
 
 Check for matching installed and running versions, a successful job and a
 new verified backup. Confirm any existing approval and [test sync](MANUAL_TESTING.md).
+
+**About & Updates** after a successful update to 0.7. This server
+uses the `testing` channel; the default is `stable`. Click to enlarge.
+
+<a href="about-updates.png"><img src="about-updates.png" width="480" alt="About &amp; Updates showing version 0.7 installed and running, a verified backup and a successful restart."></a>
 
 **Coming from an alpha?** Both channels offer stable 0.7. To stop receiving
 prereleases, run `sudo /usr/local/sbin/sync-lite-admin channel stable`
@@ -702,9 +711,10 @@ and any previous admin helper. Keep independent copies of external TLS
 files and the systemd configuration. A database backup alone is not a
 complete managed installation.
 
-**Before adopting a standard 0.5, 0.6 or 0.6.1 server**, you can use just
-step 3 of the [manual procedure](#manual-binary-upgrade) for an independent
-backup. After it succeeds, restart the original service with
+**Extra precaution for 0.5, 0.6 or 0.6.1:** The signed installer already
+creates and verifies a backup. For a second, independent copy, use just
+step 3 of the [manual procedure](#manual-binary-upgrade).
+After it succeeds, restart the original service with
 `sudo systemctl start sync-lite` and confirm `sudo systemctl is-active sync-lite`
 reports `active`. Return to the [signed installer](#first-install-or-adoption);
 do not replace the binary in step 4.
@@ -738,8 +748,8 @@ Automated checks use archived stable and alpha source to create synthetic
 databases, independently upgrade clean/committed-WAL fixtures through each
 current driver, and reopen/read/write with the old version. They compare original
 schema and records (including exact BLOB/NULL values), exercise datastore
-write/readback, integrity and cross-driver reopen. Back up your own
-installation before applying the update.
+write/readback, integrity and cross-driver reopen. For a manual binary
+replacement, you must make the backup yourself.
 
 #### Manual Binary Upgrade
 
