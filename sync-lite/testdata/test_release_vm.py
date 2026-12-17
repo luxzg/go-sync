@@ -29,7 +29,7 @@ class ReleaseVMTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(vm.subprocess, "run") as build, \
                 patch.object(vm.subprocess, "check_output", side_effect=[metadata, b""]):
             work = Path(tmp)
-            (work / "main.go").write_text('version = "0.7-alpha.3"\n')
+            (work / "main.go").write_text(f'version = "{vm.VERSION}"\n')
             with self.assertRaises(RuntimeError):
                 vm.build_binary(work, work, work / "binary", "0.6.1")
             build.assert_not_called()
@@ -138,11 +138,19 @@ class ReleaseVMTests(unittest.TestCase):
             self.assertEqual(scripts[-3], vm.WAIT_UPDATE)
             for script in scripts[-2:]:
                 self.assertIn("version=" + vm.NEXT, script)
+                self.assertIn("channel=" + ("testing" if adopt else "stable"), script)
                 self.assertIn(vm.VERIFY_BACKUP, script)
                 self.assertIn(f"tls={int(adopt)}", script)
         self.assertIn('HTTPServer(("127.0.0.1", 443)', vm.MIRROR)
         self.assertIn(vm.NEXT, vm.MIRROR)
         self.assertIn(vm.UPDATE, vm.WEB_UPDATE)
+
+    def test_interruption_is_isolated_from_normal_upgrade(self):
+        scripts = [script for _, script in vm.steps(False, interrupted=True)]
+        self.assertIn(vm.BEFORE_UPDATE, scripts)
+        self.assertIn(vm.INTERRUPT_BACKUP, scripts[-1])
+        self.assertNotIn(vm.WAIT_UPDATE, scripts)
+        self.assertFalse(any(vm.INTERRUPT_BACKUP in script for _, script in vm.steps(False)))
 
     def test_launcher_guests_enroll_their_own_key_and_recheck_after_restart(self):
         for adopt in (False, True):

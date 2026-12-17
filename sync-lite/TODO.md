@@ -2,10 +2,9 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Updated 2026-12-17 for `0.7-alpha.4`. This file contains remaining work; completed
+Updated 2026-12-17 for `0.7`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
-Follow [AGENTS.md](AGENTS.md) before starting. Next: verify the signed
-[CLI update from alpha.3 to alpha.4](RELEASE_NOTES_0.7-alpha.4.md).
+Follow [AGENTS.md](AGENTS.md) before starting. See the [release notes](RELEASE_NOTES_0.7.md).
 
 Priorities below are planning, not blanket implementation or deployment approval.
 The accepted unrepaired historical-token decision is complete, not an unfinished
@@ -15,13 +14,13 @@ operator validation remain distinct.
 
 ## P1: Validation And Repeatability
 
-- Exercise published signed releases on a disposable standard systemd host:
-  verify a pinned installer, check stable vs testing, and upgrade from one
-  signed release to the next by CLI and web. Test interrupted maintenance,
-  attempted restarts during backup and manual recovery before promotion.
-- Ask for operator feedback on 0.7 with the existing approval policy and
-  [two-device checklist](MANUAL_TESTING.md). Do not publish stable 0.7
-  without approval. Never use live state for agent tests.
+- Collect field feedback on [stable 0.7](README.md#later-updates) and
+  [two-device sync](MANUAL_TESTING.md). Distinguish the published stable
+  build from the operator's successful alpha upgrades. Never use live
+  state for agent tests.
+- Extend disposable coverage to Ubuntu and a fresh install from public
+  assets. The Debian VM tests use a private mirror and disposable signatures.
+  A controlled interruption is not a power-loss or mixed-installation test.
 - Extend the initial `0.5` tab/history check with the
   [two-device checklist](MANUAL_TESTING.md). Preserve the existing chain and
   check other categories, edits, deletion, and resumed sync after restart.

@@ -5,6 +5,23 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## 0.7 - 2026-12-17 08:45 CET (Europe/Zagreb)
+
+- Use the [signed installer](README.md#signed-installer) for new Debian/Ubuntu
+  x86-64 servers or to adopt a standard static 0.5, 0.6 or 0.6.1 installation.
+  Do not use the legacy single-file helper to make this transition.
+- Already managed, including 0.7 alphas? [Update via CLI or About & Updates](README.md#later-updates).
+  Both paths verify the release, back up before replacement and check the
+  restart. Stable is the default channel. Checks are manual, never scheduled.
+- Enable LAN administration and web updates separately. Chain approval is
+  controlled in the UI and persisted in SQLite. Existing decisions are kept.
+  Disabling the listener does not remove a saved approval requirement.
+- Promote alpha.4 without sync, storage or updater behavior changes. Restore
+  the full Linux download matrix; managed updates use static amd64 only.
+  The operator confirmed CLI upgrade to alpha.4, retained approval, tabs
+  and history in both directions. See [release notes](RELEASE_NOTES_0.7.md)
+  and [validation](MAINTENANCE.md).
+
 ## 0.7-alpha.4 - 2026-12-17 08:24 CET (Europe/Zagreb)
 
 - Bump only the application version for the [signed CLI upgrade test](RELEASE_NOTES_0.7-alpha.4.md).

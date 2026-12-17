@@ -9,17 +9,24 @@ reset Sync, delete your Sync account, or use clear-data controls.** Changes and
 deletions can propagate to other devices; touch only the test items you create.
 This guide is an operator procedure, not a claim that these checks have run.
 
-For a managed 0.7 installation, first check
-`sudo /usr/local/sbin/sync-lite-admin status`. Compare the running and
-installed versions and check the last job and backup. After a web update,
-sign back in and verify the approval switch and your existing chain before
-testing. A lost connection mid-restart is not confirmation of success or
-failure. Do not retry blindly or restore over newer writes.
+For a new server or a standard 0.5, 0.6 or 0.6.1 installation, use the
+[signed installer](README.md#signed-installer) once. Managed 0.7 alphas
+and later use [CLI or web updates](README.md#later-updates) instead.
+
+1. For a managed installation, run `sudo /usr/local/sbin/sync-lite-admin status`.
+   Check for matching running and installed versions and a `succeeded` job.
+   After adoption or an update, verify the new backup status and keep the
+   backup private. A fresh install has no previous server to back up.
+2. If the admin UI is enabled, refresh the page after a CLI change and
+   sign back in after restart. Check **About & Updates**, then **Chain review**.
+   Verify any existing approval without toggling it or creating a new chain.
+3. If interrupted, inspect status before retrying. A lost connection during
+   restart is not proof of success or failure. Never restore over newer writes.
 
 ## 1. Prepare Both Clients
 
 1. After an upgrade, confirm the service startup log reports the intended version
-   (`0.6.1` for this release). The installed binary's `--version` output alone does
+   (`0.7` for this release). The installed binary's `--version` output alone does
    not prove the running service has restarted with it.
 2. In each browser's Sync settings, confirm both devices belong to the existing
    chain and enable the categories you intend to test on **both** devices.
@@ -142,7 +149,7 @@ entry list; do not assume the conflict refers to the last bookmark you changed.
 If ordinary logs show nothing, `0.3.1` and newer can classify otherwise silent update
 conflicts. This is diagnostic support, **not a repair**:
 
-1. Use the [backup-first binary upgrade](README.md#upgrade-to-04).
+1. If an upgrade is needed, follow the [backup-first upgrade guide](README.md#upgrade-to-07).
    Preserve the database and existing chain. The 0.4 clock table is added
    automatically; do not export/import, restore or reset your chain for diagnostics.
 2. After backing up the config, edit `/etc/sync-lite/sync-lite.env` and add one

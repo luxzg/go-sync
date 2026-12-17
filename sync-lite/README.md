@@ -1,14 +1,15 @@
 # sync-lite
 
-Minimal Brave Sync server implementation for small self-hosted setups.
+A small self-hosted Brave Sync server for Debian/Ubuntu Linux x86-64.
+No Go installation, Docker, Redis or external database needed on the server.
 
-**Stable version 0.6.1** hardens sync requests, chain approvals and backup-first
-updates. [Chain review](#optional-chain-review) remains optional and off by
-default. No browser reset, new chain or reapproval is required. See the
-[release notes](RELEASE_NOTES_0.6.1.md) and [changelog](CHANGELOG.md).
+**[Stable release: v0.7](https://github.com/luxzg/go-sync/releases/tag/v0.7)**
+adds a signed setup wizard and backup-first updates from the command line
+or an optional LAN admin page. [What's new](RELEASE_NOTES_0.7.md) · [Changelog](CHANGELOG.md)
 
-**Testing 0.7-alpha.4?** Use the [signed installer preview](#signed-installer-preview)
-for first install, adoption and manual updates from the LAN admin page or CLI.
+- **New server or standard 0.5, 0.6 or 0.6.1 install:** use the [signed installer](#signed-installer) once.
+- **Already managed, including 0.7 alphas:** skip setup and [update via CLI or web](#later-updates).
+- **Custom layout or another architecture:** use the [manual downloads](#download-a-release).
 
 This is a fork of https://github.com/brave/go-sync.
 All custom modifications are contained within `/sync-lite/`; official upstream
@@ -19,24 +20,27 @@ Supported server target: **Debian/Ubuntu Linux x86-64**. Other Linux builds are
 available for community testing. See the [download table](#download-a-release)
 and [experimental MIPS build option](#experimental-mips-build).
 
-## Signed Installer Preview
+<a id="signed-installer-preview"></a>
+<a id="install-or-update-with-one-command"></a>
 
-**0.7-alpha.4 is for testing.** For stable 0.6.1 use the instructions below.
-The preview manages the static modernc build only, on Debian/Ubuntu x86-64
-with systemd, Python 3.10+, OpenSSL 3 and CA certificates. Use a disposable
-host first. Keep both ports private. No Go, GitHub account or Docker required.
+## Signed Installer
 
-**Already managed by a previous 0.7 alpha?** Skip the launcher. Run
-`sudo /usr/local/sbin/sync-lite-admin channel testing`, then follow
-[Later Updates](#later-updates). No key or chain changes are needed.
+Use this route for the static modernc build on Debian/Ubuntu x86-64 with
+systemd, Bash, curl, Python 3.10+, OpenSSL 3 and CA certificates. You don't
+need a GitHub account. Keep both ports on a trusted network during setup.
 
 ### First Install Or Adoption
 
-Use this once for a new server or a standard, running 0.5, 0.6 or 0.6.1
-installation. Keep an independent consistent backup first. Do not mix this
-installer with the older single-file helper, replace just the binary, or
-restore a database over newer writes. Custom layouts and other targets
-should stay on the manual path.
+**New server:** For remote devices, prepare DNS, firewall rules and a
+matching TLS certificate first. The wizard can also start a localhost-only
+test or leave the service stopped for later configuration.
+
+**Upgrading from 0.5, 0.6 or 0.6.1:** Keep the standard static service
+running for detection. First make an independent [consistent backup](#upgrading-safely)
+and pause scheduled restarts, certificate jobs and other database writers.
+Allow space for the backup and an extra database copy. The wizard will
+offer to adopt your installation. Do not use the old standalone updater,
+overwrite the binary first or rerun setup on an already managed server.
 
 **Download, verify and run once.** Use Bash and curl. Confirm the public-key
 fingerprint below through an independent trusted channel first. Open a root
@@ -45,7 +49,7 @@ shell with `sudo -i`. Use a private, trusted directory where `release.pub`,
 or links. Paste these five lines together:
 
 ```bash
-tag=v0.7-alpha.4
+tag=v0.7
 curl -q -fsSLO --proto '=https' --max-redirs 3 --max-time 60 --max-filesize 65536 --fail-early "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" &&
 echo '9c7ba92bdbc2f4cd46329709359d35b9578297d7168d2c9dcf5944c8ea91d628  release.pub' | sha256sum -c - &&
 openssl pkeyutl -verify -rawin -pubin -inkey release.pub -in first-install.sh -sigfile first-install.sh.sig &&
@@ -58,54 +62,87 @@ installing or adopting an existing server. A conflicting trust key stops setup.
 Type `exit` when done. Keep a verified copy of `first-install.sh` if you
 want to reuse it for another host. It is not tied to this version.
 
-On a fresh install, choose whether to enable the admin UI and web updates.
-For HTTPS, provide a matching certificate and key accessible to the service
-user. If configuring TLS later, finish the environment file, start the unit
-as prompted, then run `sudo /usr/local/sbin/sync-lite-admin recover`.
-Local HTTP is for loopback testing only. Follow [Brave setup](#7-configure-brave-sync-url).
+On a **fresh install**, choose whether to enable the LAN admin UI and,
+separately, web updates. Keep the stable channel unless you want prereleases.
+For HTTPS, supply a matching PEM chain and unencrypted private key at
+persistent paths the service account can read. The admin UI requires HTTPS,
+a separate LAN address and port, and a hostname covered by the certificate.
+[Chain approval](#optional-chain-review) is a separate choice after login.
 
-Adoption stops the service, verifies a backup, installs the signed server
-and maintenance helper, and restarts. Existing approval decisions and sync
-data stay in place. If legacy review is on, the installer asks whether to
-allow web updates. Keep your existing browser settings and chain.
+If you selected **configure later**, complete the [environment file](#4-create-env-config-http-test-or-https-production),
+then run:
+
+```bash
+sudo systemctl enable --now sync-lite
+sudo /usr/local/sbin/sync-lite-admin recover
+```
+
+For **adoption**, confirm the detected version and target. The wizard
+stops sync, verifies a backup, installs the server and maintenance helper,
+then restarts. It keeps existing sync data, configuration and approval
+decisions. If legacy review is on, it offers to enable web updates.
+
+Check `sudo /usr/local/sbin/sync-lite-admin status`. Both installed and
+running versions should be `0.7` and the job should say `succeeded`.
+For a new chain, [configure Brave with the base URL](#7-configure-brave-sync-url).
+For an existing chain, keep your URL and devices. [Verify two-way sync](MANUAL_TESTING.md).
 
 ### Later Updates
 
-Open **About & Updates** in the LAN admin UI. Choose **Check for updates**,
-review the version and checksum, then confirm within ten minutes. Sync briefly
-stops during backup and replacement. If disconnected, sign in again and check
-the job result before retrying. Opening About reads local status only.
-Only explicit checks and updates contact GitHub; there is no timer.
+Use **one** of the following on a managed installation. Updates are manual:
+there is no scheduled check. Opening About or running `status` reads local
+state only. Checks and updates contact GitHub. Avoid overlapping updates,
+other writers or scheduled restarts, and keep your last good backup.
 
-With or without the admin UI, these commands use the same local update service:
+**CLI** (works even with the admin UI disabled):
 
 ```bash
-sudo /usr/local/sbin/sync-lite-admin status
 sudo /usr/local/sbin/sync-lite-admin check
 sudo /usr/local/sbin/sync-lite-admin update
 ```
 
-The stable channel skips prereleases. To test later alphas, first run
-`sudo /usr/local/sbin/sync-lite-admin channel testing`. Switch back with
-`channel stable`; this never downgrades the server. An explicit
-`update vVERSION` must also match the channel. The worker verifies the
-signature and exact package before stopping sync. Check status and
-[verify sync](MANUAL_TESTING.md) after restart.
+The first command only checks for a release. You can also run `update`
+alone: it checks again, shows the version and archive SHA-256, and asks
+before proceeding. To target this release explicitly, use
+`sudo /usr/local/sbin/sync-lite-admin update v0.7`.
 
-If interrupted, inspect status, `systemctl status sync-lite` and the backup
-path. Keep all backups in `/var/backups/sync-lite/` private; no automatic
-pruning. Never rely on one marked `INCOMPLETE`. After correcting the cause,
+**Web UI** (if [enabled](#optional-chain-review)): open **About & Updates**
+and select **Check for updates** → **Review update**. Verify the version
+and checksum, then choose **Confirm update and restart** within ten minutes.
+An open About page needs a refresh to show changes made from the CLI.
+
+Both routes verify the signed manifest and package before stopping sync.
+The worker checks a stopped-service backup, updates the server and helper,
+then verifies the running build. Sign back in after restart or run:
+
+```bash
+sudo /usr/local/sbin/sync-lite-admin status
+```
+
+Check for matching installed and running versions, a successful job and a
+new verified backup. Confirm any existing approval and [test sync](MANUAL_TESTING.md).
+
+**Coming from an alpha?** Both channels offer stable 0.7. To stop receiving
+prereleases, run `sudo /usr/local/sbin/sync-lite-admin channel stable`
+before checking. Use `channel testing` to include future alphas. Switching
+channels never downgrades the server. Explicit tags must match the channel.
+
+**Interrupted update:** Check status, `systemctl status sync-lite` and the
+reported backup path before retrying. Keep backups under
+`/var/backups/sync-lite/` private; there is no automatic pruning. Never
+use a backup marked `INCOMPLETE`. After correcting the cause,
 `sudo /usr/local/sbin/sync-lite-admin recover` only reconciles an already
 running, matching build. It never restores SQLite, retries an install or
 guesses at a partial replacement. A mixed installation needs manual repair.
 
 ## Download A Release
 
-The following instructions target stable 0.6.1. For the testing channel,
-use the [signed installer](#signed-installer-preview) instead.
+These are **manual** downloads, not the managed installer. For signed setup
+and future CLI or web updates use the [signed installer](#signed-installer)
+instead. Do not replace individual files on a managed server.
 
 Get the archive and `SHA256SUMS.downloads` from the
-[GitHub release](https://github.com/luxzg/go-sync/releases/tag/v0.6.1).
+[GitHub release](https://github.com/luxzg/go-sync/releases/tag/v0.7).
 The static archive needs no Go installation or external database service.
 
 | Server | Archive suffix | Validation |
@@ -118,72 +155,22 @@ The static archive needs no Go installation or external database service.
 For an x86-64 static download, run this beside the downloaded files:
 
 ```bash
-awk '$2 == "sync-lite-0.6.1-linux-amd64.tar.gz" { print; found=1 } END { if (!found) exit 1 }' SHA256SUMS.downloads > sync-lite.sha256 &&
+awk '$2 == "sync-lite-0.7-linux-amd64.tar.gz" { print; found=1 } END { if (!found) exit 1 }' SHA256SUMS.downloads > sync-lite.sha256 &&
   sha256sum --strict -c sync-lite.sha256 &&
-  tar -xzf sync-lite-0.6.1-linux-amd64.tar.gz
-./sync-lite-0.6.1-linux-amd64/sync-lite --version
+  tar -xzf sync-lite-0.7-linux-amd64.tar.gz &&
+  ./sync-lite-0.7-linux-amd64/sync-lite --version
 ```
 
 Continue only after checksum verification succeeds. Release checksums detect
 corruption; a checksum from the same release is not an independent signature.
 The expected version is
-`sync-lite 0.6.1` with Go `go1.27.5`. For another target, use its exact asset name.
+`sync-lite 0.7` with Go `go1.27.5`. For another target, use its exact asset name.
 On a Linux host with Bash and curl, you can also download and review the
-[release staging script](https://github.com/luxzg/go-sync/releases/download/v0.6.1/stage-release.sh),
-then run `bash stage-release.sh v0.6.1` as your ordinary user. It detects the
+[release staging script](https://github.com/luxzg/go-sync/releases/download/v0.7/stage-release.sh),
+then run `bash stage-release.sh v0.7` as your ordinary user. It detects the
 architecture, validates the selected archive, and prints the path to the
 staged binary. Use that path in the [install](#deploy-on-debianubuntu-start-to-end)
-or [backup-first update](#upgrade-to-061) steps.
-
-### Install Or Update With One Command
-
-**Stable 0.6.1 only.** Do not run these commands on a managed 0.7 installation.
-
-For the standard Debian/Ubuntu x86-64 systemd layout, the optional operator
-helper uses the existing tagged binary releases. It needs Python 3.10+ and
-curl on the server, not Go. **Refresh the helper before upgrading from 0.6**:
-updating the server binary alone does not update the backup safeguards.
-In a new private directory, download and review the script, then install the
-reviewed copy as root. Stop on any error:
-
-```bash
-curl -fLO https://raw.githubusercontent.com/luxzg/go-sync/v0.6.1/sync-lite/scripts/sync-lite-admin.py
-less sync-lite-admin.py
-sudo install -o root -g root -m 0755 sync-lite-admin.py /usr/local/sbin/sync-lite-admin
-```
-
-Run **one** of these from your normal administrator account, not from a root
-login shell:
-
-```bash
-sudo /usr/local/sbin/sync-lite-admin install v0.6.1
-```
-
-```bash
-sudo /usr/local/sbin/sync-lite-admin update v0.6.1
-```
-
-`install` refuses to overwrite an existing setup. It starts a fresh service
-at `http://localhost:8295/`; configure the domain, TLS and network access
-separately before using remote clients. `update` checks the current service
-and refuses downgrades and unsupported custom layouts. It downloads, checks
-and inspects the exact requested release before stopping the service. It saves
-the SQLite state (including any WAL), config and old binary to a new private
-backup, replaces only the binary, then confirms systemd is running it. It does
-nothing if the requested version is already running. A failed operation does
-not restore a database automatically. Read the error and backup path before
-retrying; use the [manual update guide](#upgrade-to-061) for custom installations
-or recovery. No self-update or periodic upgrade is enabled.
-
-The 0.6.1 helper checks the fresh-install unit against a pinned digest.
-During updates it temporarily blocks systemd activation with a runtime drop-in,
-rechecks the stopped service, compares the database and sidecars, environment
-and binary by digest, and runs SQLite `quick_check` on a disposable copy.
-Allow space for the backup plus an extra database copy. Pause independent
-writers and certificate renewal jobs first. An interrupted update can leave
-the service stopped. Never restore from a directory marked `INCOMPLETE`.
-After a hard interruption inspect `systemctl cat sync-lite` for a leftover
-`/run/systemd/system/sync-lite.service.d/sync-lite-admin.conf` before retrying.
+or [backup-first update](#upgrade-to-07) steps.
 
 ## Documentation
 - [Agent guidance](AGENTS.md): scope, accepted decisions, safety, and workflow.
@@ -205,8 +192,8 @@ Upstream repository changes are reviewed separately from release tags. See the
 [upstream-sync policy](AGENTS.md#syncing-the-fork-with-upstream).
 
 ## Version
-- Stable version: `0.6.1` (2026-12-13).
-- Development: [0.7-alpha.4](RELEASE_NOTES_0.7-alpha.4.md). See [field results](#validation-results-real-device-testing).
+- Stable version: [0.7](RELEASE_NOTES_0.7.md) (2026-12-17).
+- See [field results](#validation-results-real-device-testing) for the tested upgrade paths.
 
 Documentation updates do not change the binary version. Minor versions count upward as
 integers, so `0.9` is followed by `0.10`.
@@ -220,7 +207,7 @@ Print the binary version and selected backend without opening a database:
 Version `0.4` addresses the audit's storage ordering, tag/accounting, protocol
 validation, HTTP limits, shutdown, expiry, cache and test-safety findings. It adds
 one small clock table without rewriting existing entities. Existing users should
-keep the preferred default build and follow the [upgrade guide](#upgrade-to-061).
+keep the preferred default build and follow the [upgrade guide](#upgrade-to-07).
 Both endpoint aliases, authentication, config and optional diagnostics remain.
 
 ## Choose A SQLite Build
@@ -276,14 +263,17 @@ and effects. The output set is:
   env examples, source references, license notices and build/runtime information.
 - `dist/go-sync-lite-VERSION-source.tar.gz`: the committed fork source, including
   reused parent packages; no Git history or untracked/ignored runtime files.
-- `dist/SHA256SUMS` and `dist/release-manifest.json`: integrity, source commit
-  and artifact identity. `dist/SHA256SUMS.downloads` covers the downloadable
-  binary and source archives. Raw binaries have individual checksum/build reports.
+- `dist/SHA256SUMS` and `dist/release-manifest.json`: local integrity, source
+  commit and artifact identity. `dist/SHA256SUMS.downloads` covers release
+  downloads. Raw binaries have individual checksum/build reports.
+- The signing step adds the public key, signed launcher and installer, and
+  `dist/release.json` with its detached signature `dist/release.sig`. This
+  signed manifest identifies the static Linux amd64 package for managed updates.
 
 Use the preferred static binary for normal Debian/Ubuntu upgrades. From `dist/`,
 `sha256sum -c SHA256SUMS` checks the complete output set. An archive is not an
 installer: preserve existing config, certificates, SQLite files and backups;
-follow the [upgrade guide](#upgrade-to-061). MIPS requires a compatible external
+follow the [upgrade guide](#upgrade-to-07). MIPS requires a compatible external
 cross-compiler and is a source-build option.
 
 ### Experimental MIPS Build
@@ -379,6 +369,9 @@ That client bug has been fixed upstream; both endpoints remain supported.
 - `BLOCKED_CLIENT_IDS` optional comma-separated list
 - `HIGH_DEVICE_LIMIT_CLIENT_IDS` optional comma-separated list
 - `SYNC_LOG_CONFLICTS` optional: exactly `1` enables rate-limited conflict reason/type logs; unset or other values leave it disabled
+- `ADMIN_UI=1` enables the optional [LAN admin page](#optional-chain-review).
+- `ADMIN_WEB_UPDATES=1` permits manual web updates on a managed installation.
+  Requires the admin page. Both settings default to off for new installs.
 
 Conflict diagnostics do not include item/chain IDs, URLs, names, keys, or
 payloads. See [diagnosing commit conflicts](MANUAL_TESTING.md#diagnosing-persistent-commit-conflicts).
@@ -511,14 +504,14 @@ the base URL; `/command/` is the request endpoint used for direct smoke tests.
 
 ## Deploy on Debian/Ubuntu (Start to End)
 
-For a standard Linux x86-64 systemd installation, start with the
-[operator helper](#install-or-update-with-one-command) and run its `install`
-mode. It creates a localhost-only service. For remote Brave clients, continue
-with the domain, TLS, and network configuration below. The following steps
-also cover a fully manual install.
-This is the tested first-install flow for a small self-hosted setup. For an
-existing installation, read [Upgrading Safely](#upgrading-safely) before replacing
-anything.
+**Recommended:** use the [signed installer](#signed-installer) for a
+standard Debian/Ubuntu x86-64 systemd host. It creates the service account,
+directories, configuration and units. Do **not** repeat the manual steps
+below after using the wizard. Continue with [Brave setup](#7-configure-brave-sync-url).
+
+**Manual installation only:** The following steps are for a fresh, unmanaged
+installation. They do not install the signed update service. If you already
+run sync-lite, see [Upgrade to 0.7](#upgrade-to-07) instead.
 
 Start by [downloading and verifying a compatible archive](#download-a-release).
 If building from source, follow
@@ -528,8 +521,9 @@ binary below.
 
 ### 1) Prepare DNS/network/certificate
 1. Get a domain and point it to your server.
-2. Make sure NAT/port-forwarding allows your chosen port (here: `8295`) to reach the server.
-3. Make sure to obtain a valid TLS certificate (for example with Let's Encrypt).
+2. No port forwarding is needed for LAN use. Only forward the sync port if
+   you intend to provide remote access. Never forward the admin port.
+3. Obtain a matching certificate, for example with Let's Encrypt.
 
 Allow inbound TCP `8295` in the server firewall for HTTPS. Keep plain HTTP testing
 local and do not expose it publicly. `:8295` listens on available interfaces, not
@@ -540,7 +534,7 @@ From the extracted archive on the server, install the verified binary. Adjust
 the path if you used the staging script or copied a verified local build.
 
 ```bash
-sudo install -m 0755 ./sync-lite-0.6.1-linux-amd64/sync-lite /usr/local/bin/sync-lite
+sudo install -m 0755 ./sync-lite-0.7-linux-amd64/sync-lite /usr/local/bin/sync-lite
 ```
 
 ### 3) Create service user and directories
@@ -702,22 +696,31 @@ migration, but that does not make later SQLite upgrades safe without checks.
    database restore; restoration must be an explicit operator decision, never
    automatic update or test cleanup.
 
-Automated synthetic upgrade checks are available in `scripts/test-upgrade.sh`.
-The optional [operator helper](#install-or-update-with-one-command) performs
-these steps for a standard installation. The manual steps remain available
-for custom layouts and troubleshooting.
+The managed updater checks a private copy of the stopped database and WAL
+before replacement. It retains the previous binary, configuration, state
+and any previous admin helper. Keep independent copies of external TLS
+files and the systemd configuration. A database backup alone is not a
+complete managed installation.
+
+**Before adopting a standard 0.5, 0.6 or 0.6.1 server**, you can use just
+step 3 of the [manual procedure](#manual-binary-upgrade) for an independent
+backup. After it succeeds, restart the original service with
+`sudo systemctl start sync-lite` and confirm `sudo systemctl is-active sync-lite`
+reports `active`. Return to the [signed installer](#first-install-or-adoption);
+do not replace the binary in step 4.
 
 <a id="upgrade-from-02-to-03"></a>
 <a id="upgrade-from-02-or-03-to-031"></a>
 <a id="upgrade-to-04"></a>
 <a id="upgrade-to-05"></a>
 <a id="upgrade-to-06"></a>
+<a id="upgrade-to-061"></a>
 
-### Upgrade To 0.6.1
+### Upgrade To 0.7
 
-For a standard installation, refresh the [operator helper](#install-or-update-with-one-command) first, then run:
-`sudo /usr/local/sbin/sync-lite-admin update v0.6.1`. Use the manual backup-first
-steps below when the helper is not installed or your layout differs.
+- **Standard 0.5, 0.6 or 0.6.1:** use [first install or adoption](#first-install-or-adoption) once, even if you have the old `sync-lite-admin` script.
+- **Managed 0.7 alpha:** use [later updates](#later-updates), not the installer or a binary swap.
+- **Unmanaged custom or older deployments:** review the [manual steps](#manual-binary-upgrade) below.
 
 **Keep your existing sync chain, SQLite database, env file, certificate paths,
 systemd unit, and any existing approval decisions. No database export/import,
@@ -725,9 +728,11 @@ client reset, or reapproval is needed.** Use the preferred modernc build for
 existing servers.
 Review the [storage/expiry changes and limitations](#04-storage-compatibility)
 first. Do not replace your configuration or certificate files with examples.
-Review remains off unless you enabled it. When enabled, 0.6.1 adds a
-decision-generation column to the policy table, preserving existing decisions.
-If you are upgrading from before 0.4, the clock table is also added automatically.
+The 0.7 approval switch is stored in SQLite when initialized. Keep existing
+legacy review settings during adoption. Check the policy and existing decisions
+after restart. No schema migration is required from alpha.4. Earlier upgrades
+may add the review settings, decision generation and clock tables or columns
+as needed. See [chain review](#optional-chain-review).
 
 Automated checks use archived stable and alpha source to create synthetic
 databases, independently upgrade clean/committed-WAL fixtures through each
@@ -736,22 +741,27 @@ schema and records (including exact BLOB/NULL values), exercise datastore
 write/readback, integrity and cross-driver reopen. Back up your own
 installation before applying the update.
 
+#### Manual Binary Upgrade
+
+**Unmanaged installations only.** Adapt these paths to your layout before
+running anything. Do not mix this procedure with the signed updater.
+
 1. [Download and verify the release](#download-a-release), or build it on the
    development machine with the pinned SDK and transfer it to the server:
 
 ```bash
 ./scripts/validate-remediation.sh build
-scp dist/sync-lite-linux-amd64 user@server:~/sync-lite-0.6.1
+scp dist/sync-lite-linux-amd64 user@server:~/sync-lite-0.7
 ```
 
 2. On the server, check the candidate before stopping the service:
 
 ```bash
-chmod +x ~/sync-lite-0.6.1
-~/sync-lite-0.6.1 --version
+chmod +x ~/sync-lite-0.7
+~/sync-lite-0.7 --version
 ```
 
-Expected for the preferred build: `sync-lite 0.6.1`, backend `modernc`, target
+Expected for the preferred build: `sync-lite 0.7`, backend `modernc`, target
 `linux/amd64`, Go `go1.27.5`. Substitute your verified download path if used.
 
 3. Pause scheduled restarts, certificate jobs and other writers. Stop the
@@ -768,7 +778,7 @@ Expected for the preferred build: `sync-lite 0.6.1`, backend `modernc`, target
   sudo systemctl stop sync-lite
   stopped
   sudo install -d -o root -g root -m 0700 /var/backups/sync-lite
-  backup_dir="$(sudo mktemp -d /var/backups/sync-lite/pre-0.6.1.XXXXXXXX)"
+  backup_dir="$(sudo mktemp -d /var/backups/sync-lite/pre-0.7.XXXXXXXX)"
   test -n "$backup_dir"
   sudo touch "$backup_dir/INCOMPLETE"
   sudo cp -a /var/lib/sync-lite "$backup_dir/state"
@@ -794,20 +804,21 @@ the same time.
 ```bash
 test "$(sudo systemctl show sync-lite -p ActiveState --value)" = inactive &&
   test "$(sudo systemctl show sync-lite -p MainPID --value)" = 0 &&
-  sudo install -m 0755 ~/sync-lite-0.6.1 /usr/local/bin/sync-lite &&
+  sudo install -m 0755 ~/sync-lite-0.7 /usr/local/bin/sync-lite &&
   /usr/local/bin/sync-lite --version &&
   sudo systemctl start sync-lite
 sudo systemctl status sync-lite
 journalctl -u sync-lite -n 50 --no-pager
 ```
 
-5. Confirm the startup log reports `0.6.1` and verify that your existing Brave
+5. Confirm the startup log reports `0.7` and verify that your existing Brave
    clients resume synchronization using the [two-device checklist](MANUAL_TESTING.md).
    Their server URL stays the same. Resume paused maintenance jobs.
 
 If an update fails, stop the service before further action. The test matrix
 verified reopening synthetic databases with older releases. Rolling back to
-0.5 or earlier removes chain approval enforcement, not the policy data.
+0.6.x reverts to environment-based approval; check that setting first.
+Versions 0.5 and earlier do not enforce approvals.
 Binary-only rollback also restores the previous binary's embedded Go runtime
 and cannot undo normal TTL expiration. Keep the backup and ask for help if your
 database or configuration differs; do not restore or replace user data
@@ -822,16 +833,21 @@ anyone with an approved chain's sync code can still join that chain.
 
 ## Optional Chain Review
 
-**0.7 preview:** Use `ADMIN_UI=1` instead of `CHAIN_REVIEW=1` below for
-a new admin page. Optionally add `ADMIN_WEB_UPDATES=1` for signed managed
-installs. After signing in, select **Enable approval** before enrollment.
-Access is open to authenticated chains until enabled. Use the UI to disable
-approval; that also allows pending and revoked chains to sync. Decisions are
-kept. Disabling the listener alone does not disable a saved policy.
-Existing `CHAIN_REVIEW=1` enables the listener by default and initializes
-approval once. After initialization the SQLite policy takes precedence.
-Never roll back to an older binary without checking its environment-based
-review setting first.
+The LAN admin page, web updates and chain approval are separate choices.
+You can use the page for updates without requiring chain approval. On a
+new installation, access is open to authenticated chains until you select
+**Enable approval**. Keep the sync port restricted during enrollment.
+
+**Already configured by the wizard?** Open the admin address you chose,
+sign in as **admin** and go to step 5. On an existing managed server with
+the UI enabled, you can opt into updates by setting `ADMIN_WEB_UPDATES=1`
+once in `/etc/sync-lite/sync-lite.env` and restarting sync-lite.
+
+**Upgrading from 0.6.x?** Keep existing settings. If `ADMIN_UI` is absent,
+`CHAIN_REVIEW=1` enables the listener and seeds approval on first use.
+Once saved, the SQLite policy takes precedence. Turning off the listener
+does not disable approval. Never roll back without checking the older
+binary's environment-based policy.
 
 <a href="chain-review-admin.png"><img src="chain-review-admin.png" width="480" alt="sync-lite Chain review page with pending, approved, and revoked sections. Both usernames are redacted."></a>
 
@@ -850,13 +866,15 @@ Select the image to see the full-size view.
 systemd-ask-password 'New sync-lite admin password:' | /usr/local/bin/sync-lite --hash-admin-password
 ```
 
-3. Add these settings to the existing `/etc/sync-lite/sync-lite.env`, using
+3. Set these values once in the existing `/etc/sync-lite/sync-lite.env`, using
    your LAN IP, certificate hostname (no scheme or port), and the complete
    printed hash. Keep the environment file private. Leave the existing sync
-   URL, TLS paths, and database path unchanged.
+   URL, TLS paths, and database path unchanged. Only set web updates to
+   `1` if you used the signed installer and want that option.
 
 ```ini
-CHAIN_REVIEW=1
+ADMIN_UI=1
+ADMIN_WEB_UPDATES=0
 CHAIN_ADMIN_ADDR=192.168.1.10:8296
 CHAIN_ADMIN_HOST=review.your-domain.com
 CHAIN_ADMIN_PASSWORD_HASH='paste-the-complete-generated-hash-here'
@@ -868,8 +886,10 @@ CHAIN_ADMIN_PASSWORD_HASH='paste-the-complete-generated-hash-here'
    `https://review.your-domain.com:8296/` from the LAN. Sign in as
    **admin** with the original password, not the hash. Do not bypass
    certificate warnings.
-5. Existing chains are not automatically approved on first enablement. Let
-   a known device reach the sync port and wait for its next sync attempt.
+5. In **Chain review**, select **Enable approval** if you want to require
+   it and it is not already enabled. Existing saved decisions are retained.
+   For an unapproved chain, let a known device reach the sync port and wait
+   for its next sync attempt.
    Compare both ends of the pending row's shortened Username against
    **About → Identity → Username** in `brave://sync-internals/` on that
    device. Ignore spaces and `@brave.com`. Approve only a match you can
@@ -885,9 +905,9 @@ capacity. If a form is stale, reload and verify the current state before
 deciding again. Revocation blocks future admissions, not requests already
 admitted. No sync data is deleted when changing a review decision.
 
-On **0.6.1** only, to turn review off without deleting decisions or sync data, set
-`CHAIN_REVIEW=0` and restart. This restores access to any authenticated
-chain that can reach the sync listener, so keep the network restriction in place.
+**Disable approval** allows all authenticated chains that can reach the
+sync port, including pending and revoked ones. Saved decisions are retained.
+Keep network restrictions in place.
 
 ## Testing
 For a hands-on browser check after installation or an upgrade, use
@@ -952,6 +972,12 @@ database or installed service. The [maintenance record](MAINTENANCE.md) describe
 the checked scope and remaining limits.
 
 ## Validation Results (Real Device Testing)
+### December 2026: Version 0.7-alpha.4
+The operator updated from alpha.3 via CLI. Backup verification and restart
+succeeded. After refreshing About and signing in again, the operator confirmed
+alpha.4, the existing approval, and two-way tabs and history on desktop and
+Android. These are prerelease results, not a full retest of stable 0.7.
+
 ### December 2026: Version 0.7-alpha.3
 The operator updated from alpha.2 through **About & Updates**. After
 signing back in, the page showed a verified backup and matching installed

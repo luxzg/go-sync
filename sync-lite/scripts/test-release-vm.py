@@ -3,10 +3,11 @@
 
 check    Inspect local prerequisites only. KVM optional; TCG is slower.
 prepare  Cache one checksum-pinned Debian cloud image in .release-vm/.
-fixtures Offline: build pinned 0.6.1 and alpha.3, plus working-tree alpha.4.
+fixtures Offline: build pinned 0.6.1 and alpha.4, plus working-tree 0.7.
          Sign with a disposable Ed25519 key. Needs cached Go modules.
-test     Offline: alpha.3 CLI/web updates and alpha.4 launcher fresh/adoption
-         in four guests. TLS, DNS and trust changes are guest-only. Requires guest curl.
+test     Offline: alpha.4 CLI/web updates, 0.7 launcher fresh/adoption and
+         interrupted backup/recovery in five guests. TLS, DNS, service and
+         trust changes are guest-only. Requires guest curl.
 
 Supply only synthetic inputs in .release-vm/vm-fixtures (see FIXTURES).
 Directories must be owned by the caller; no group/world-writable inputs.
@@ -36,9 +37,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".release-vm"
 LEGACY_COMMIT = "615e79e4eca69e4069c26e604f0e2b269d5406df"
-BASELINE_COMMIT = "c0a3c87653431da9a880e00603c639d73a99d4a0"
-VERSION = "0.7-alpha.3"
-NEXT = "0.7-alpha.4"
+BASELINE_COMMIT = "f95e23e29a9fa87651f75df530ebec2a56e2ebbe"
+VERSION = "0.7-alpha.4"
+NEXT = "0.7"
 UPDATE = f"sync-lite-{NEXT}-linux-amd64.tar.gz"
 SDK = Path.home() / "sdk/go1.27.5/bin/go"
 UNIT = "deploy/sync-lite.service.example"
@@ -549,10 +550,10 @@ from pathlib import Path
 import json
 import ssl
 
-version = "0.7-alpha.4"
+version = "0.7"
 archive = f"sync-lite-{version}-linux-amd64.tar.gz"
 release = dict(id=2, name="sync-lite " + version, tag_name="v" + version,
-               draft=False, prerelease=True, assets=[dict(name=archive)])
+               draft=False, prerelease=False, assets=[dict(name=archive)])
 api = "/repos/luxzg/go-sync/releases"
 routes = {
     ("api.github.com", api + "?per_page=50&page=1"): json.dumps([release]).encode(),
@@ -608,7 +609,7 @@ PY
 
 GET_LAUNCHER = r"""
 cd /tmp/release-vm
-tag=v0.7-alpha.4
+tag=v0.7
 sudo -n /usr/bin/curl -q -fsSLO --proto "=https" --max-redirs 3 --max-time 60 \
         --max-filesize 65536 --fail-early \
         "https://github.com/luxzg/go-sync/releases/download/$tag/{release.pub,first-install.sh,first-install.sh.sig}" || exit 1
@@ -647,7 +648,7 @@ with Path("/etc/sync-lite/sync-lite.env").open("a") as f:
 PY
 sudo -n systemctl restart sync-lite.service
 tls=1
-probe 0.7-alpha.3
+probe 0.7-alpha.4
 """
 
 BEFORE_UPDATE = r"""
@@ -715,8 +716,8 @@ try:
         fields = Forms(page).forms[path]
         assert fields["csrf"]
         if action == "install":
-            archive = Path("/mnt/sync-lite-0.7-alpha.4-linux-amd64.tar.gz")
-            assert "0.7-alpha.4" in page and hashlib.sha256(archive.read_bytes()).hexdigest() in page
+            archive = Path("/mnt/sync-lite-0.7-linux-amd64.tar.gz")
+            assert "0.7" in page and hashlib.sha256(archive.read_bytes()).hexdigest() in page
             Path("request").write_text(fields["requestId"])
         page = request(path, fields, 303 if action == "install" else 200)
 except Exception:
@@ -733,7 +734,7 @@ deadline = time.monotonic() + 180
 while time.monotonic() < deadline:
     status = json.loads(subprocess.check_output(["/usr/local/sbin/sync-lite-admin", "status"], timeout=15))
     job = status["job"]
-    assert job["version"] == "0.7-alpha.4"
+    assert job["version"] == "0.7"
     if Path("request").exists():
         assert job["requestId"] == Path("request").read_text()
     if job["phase"] == "succeeded":
@@ -743,7 +744,7 @@ while time.monotonic() < deadline:
     time.sleep(2)
 else:
     raise SystemExit(1)
-name = "sync-lite-0.7-alpha.4-linux-amd64"
+name = "sync-lite-0.7-linux-amd64"
 with tarfile.open("/mnt/" + name + ".tar.gz", "r:gz") as archive:
     assert archive.extractfile(name + "/sync-lite").read() == Path("/usr/local/bin/sync-lite").read_bytes()
 PY
@@ -751,16 +752,70 @@ test "$(cat invocation)" != "$(systemctl show sync-lite.service -p InvocationID 
 """
 
 
-def steps(adopt, bootstrap=False):
+# Guest-only fault injection at the exact boundary before SQLite verification.
+INTERRUPT_BACKUP = r"""
+sudo -n /usr/bin/python3 -I - <<'PY'
+import os, secrets, sys
+from pathlib import Path
+os.umask(0o077)
+sys.path.insert(0, "/usr/local/sbin/sync-lite-admin")
+import sync_lite_admin as admin
+import sync_lite_maintenance as m
+
+def interrupt(backup):
+    assert (backup / "INCOMPLETE").is_file()
+    assert m.load()["job"]["phase"] == "backing_up"
+    admin.run("systemctl", "restart", admin.SERVICE, timeout=30)
+    assert admin.property_value("ConditionResult") == "no"
+    assert admin.property_value("ActiveState") == "inactive"
+    assert admin.property_value("MainPID") == "0"
+    raise KeyboardInterrupt
+
+with m.lock():
+    state = m.load()
+    offer = m.check(admin, state)["candidate"]
+    plan = m.review(admin, state, offer["id"])
+    admin.verify_sqlite = interrupt
+    try:
+        m.update(admin, state, plan["planId"], secrets.token_hex(16), lambda result: None)
+    except KeyboardInterrupt:
+        assert m.load()["job"]["phase"] == "backing_up"
+        assert (Path(state["backupPath"]) / "INCOMPLETE").is_file()
+        assert admin.property_value("DropInPaths") == ""
+    else:
+        raise AssertionError("Expected interrupted backup")
+PY
+sudo -n cmp /tmp/release-vm/binary /usr/local/bin/sync-lite
+sudo -n cmp /tmp/release-vm/admin /usr/local/sbin/sync-lite-admin
+if sudo -n /usr/local/sbin/sync-lite-admin recover; then exit 1; fi
+sudo -n systemctl start sync-lite.service
+probe "$version"
+sudo -n /usr/local/sbin/sync-lite-admin recover
+sudo -n /usr/local/sbin/sync-lite-admin status | /usr/bin/python3 -I -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["job"]["phase"] == "canceled" and not s["backup"]
+assert s["running"] == s["installed"] == sys.argv[1]
+' "$version"
+sudo -n -u sync-lite /usr/bin/python3 -I - <<'PY'
+import sqlite3
+with sqlite3.connect("file:/var/lib/sync-lite/sync-lite.db?mode=ro", uri=True) as db:
+    assert db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+    assert db.execute("SELECT hex(specifics) FROM sync_entities WHERE id='sentinel'").fetchall() == [("010203",)]
+PY
+"""
+
+
+def steps(adopt, bootstrap=False, interrupted=False):
     yield "guest preparation", STAGE
     if not bootstrap:
-        yield "pin key and verify alpha.3 installer", PIN_BASELINE
+        yield "pin key and verify alpha.4 installer", PIN_BASELINE
     if adopt:
         yield "legacy service and synthetic database", "version=0.6.1\n" + LEGACY + SEED_ROW
         answers = "y\n"  # No CHAIN_REVIEW, just confirm adoption.
     else:
-        # Admin off, default mode and port, acknowledge HTTP, testing, confirm.
-        answers = "\n\n\ny\ny\ny\n"
+        # Admin off, default mode and port, acknowledge HTTP, stable, confirm.
+        answers = "\n\n\ny\n\ny\n"
     if bootstrap:
         yield "guest-only TLS release mirror", MIRROR
         yield "download launcher, signature and key", GET_LAUNCHER
@@ -774,7 +829,7 @@ def steps(adopt, bootstrap=False):
     if bootstrap:
         yield "confirm both launcher downloads", (
             "test -f /tmp/release-vm/served-installer\ntest -f /tmp/release-vm/served-url-signature")
-    channel = "stable" if adopt else "testing"
+    channel = "stable"
     version = NEXT if bootstrap else VERSION
     checks = f"version={version}\nchannel={channel}\n" + VERIFY + (VERIFY_BACKUP if adopt else "")
     yield "status, identity, persisted key and data", checks
@@ -782,24 +837,28 @@ def steps(adopt, bootstrap=False):
     if bootstrap:
         return
     yield "guest-only TLS release mirror", MIRROR
-    yield "select testing channel", "sudo -n /usr/local/sbin/sync-lite-admin channel testing"
     if adopt:
+        channel = "testing"
+        yield "select testing channel", "sudo -n /usr/local/sbin/sync-lite-admin channel testing"
         yield "enable HTTPS LAN admin and web updates", WEB_CONFIG
     else:
         yield "seed synthetic database", f"version={VERSION}\n" + SEED_ROW
     yield "capture pre-update identity", BEFORE_UPDATE
+    if interrupted:
+        yield "blocked restart, interrupted backup and manual recovery", f"version={VERSION}\n" + INTERRUPT_BACKUP
+        return
     if adopt:
         yield "web login, check, review and confirm", WEB_UPDATE
     else:
-        yield "CLI check", "sudo -n /usr/local/sbin/sync-lite-admin check | grep -F 'Available: 0.7-alpha.4'"
+        yield "CLI check", f"sudo -n /usr/local/sbin/sync-lite-admin check | grep -F 'Available: {NEXT} '"
         yield "CLI confirm update", "sudo -n /usr/local/sbin/sync-lite-admin update <<< y"
     yield "wait for successful job and verify replacement", WAIT_UPDATE
-    checks = f"version={NEXT}\nchannel=testing\ntls={int(adopt)}\n" + VERIFY + VERIFY_BACKUP
+    checks = f"version={NEXT}\nchannel={channel}\ntls={int(adopt)}\n" + VERIFY + VERIFY_BACKUP
     yield "verify update, backup and preserved row", checks
     yield "restart updated service and recheck", RESTART + checks
 
 
-def exercise(work, inputs, accel, adopt, bootstrap=False):
+def exercise(work, inputs, accel, adopt, bootstrap=False, interrupted=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -811,7 +870,7 @@ def exercise(work, inputs, accel, adopt, bootstrap=False):
                           start_new_session=True, **QUIET)
     try:
         wait_for_boot(vm, work, client)
-        for stage, script in steps(adopt, bootstrap):
+        for stage, script in steps(adopt, bootstrap, interrupted):
             print(f"  {stage}", flush=True)
             result = subprocess.run([*client, "/bin/bash -seu -o pipefail"], cwd=work,
                                     input=(PROBE + script).encode("ascii"), timeout=240, **QUIET)
@@ -831,14 +890,16 @@ def test(accel):
     require(shutil.disk_usage(CACHE).free >= 7 * 1024 * MIB, "Need 7 GiB free for disposable VM")
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
         inputs = snapshot(Path(tmp))
-        for scenario, adopt, bootstrap in (
-                ("fresh-cli", False, False), ("adoption-web", True, False),
-                ("launcher-fresh", False, True), ("launcher-adoption", True, True)):
+        for scenario, options in (
+                ("interrupted-backup", dict(adopt=False, interrupted=True)),
+                ("fresh-cli", dict(adopt=False)), ("adoption-web", dict(adopt=True)),
+                ("launcher-fresh", dict(adopt=False, bootstrap=True)),
+                ("launcher-adoption", dict(adopt=True, bootstrap=True))):
             verify_image(CACHE / IMAGE)
             print(f"Booting {scenario} guest...", flush=True)
             work = Path(tmp) / scenario
             work.mkdir()
-            exercise(work, inputs, accel, adopt, bootstrap)
+            exercise(work, inputs, accel, **options)
             shutil.rmtree(work)
             print(f"{scenario}: passed", flush=True)
 

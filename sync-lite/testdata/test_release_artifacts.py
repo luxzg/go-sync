@@ -139,6 +139,8 @@ class ReleaseArtifactTests(unittest.TestCase):
 
 class SignedPackagingTests(unittest.TestCase):
     VERSION = "0.7-alpha.4"
+    PRERELEASE = True
+    ARCHIVES = 2
     REVISION = "ab" * 20
 
     def setUp(self):
@@ -187,6 +189,8 @@ class SignedPackagingTests(unittest.TestCase):
         elif args[-1] == "--version":
             return args[0].read_text()
         elif args[:3] == [release.GO, "version", "-m"]:
+            # The inspection command runs on the host, not the build target.
+            arch = args[-1].read_text().split("linux/", 1)[1].split(";", 1)[0]
             return (f"{args[-1]}: {release.GO_VERSION}\nbuild\tGOOS=linux\nbuild\tGOARCH={arch}\n"
                     f"build\tCGO_ENABLED={int(args[-1].name.endswith('-cgo'))}\n"
                     f"build\tvcs.revision={self.REVISION}\nbuild\tvcs.modified=false\n")
@@ -219,7 +223,7 @@ class SignedPackagingTests(unittest.TestCase):
             release.main()
 
     def test_signed_matrix_and_unsigned_publication_gate(self):
-        self.assertEqual(set(release.targets_for(self.VERSION)), {"modernc", "mattn"})
+        self.assertEqual(set(release.targets_for("0.7-alpha.4")), {"modernc", "mattn"})
         self.assertEqual(release.targets_for("0.7"), release.TARGETS)
         self.assertTrue(all(release.requires_signing(v) for v in (self.VERSION, "0.7", "0.10", "1.0")))
         self.assertFalse(release.requires_signing("0.6-alpha.1"))
@@ -240,7 +244,9 @@ class SignedPackagingTests(unittest.TestCase):
         self.signing.PASS.unlink()
         release.verify(self.dist, self.REVISION, self.VERSION)
         paths = github.asset_paths(self.dist, self.VERSION)
-        self.assertEqual(len(paths), 6 + len(self.signing.ASSETS))
+        self.assertEqual(len(paths), self.ARCHIVES + 4 + len(self.signing.ASSETS))
+        self.assertEqual(json.loads(paths["release.json"].read_bytes())["track"],
+                         "testing" if self.PRERELEASE else "stable")
         metadata = json.loads(paths["release-manifest.json"].read_bytes())
         sums = paths["SHA256SUMS.downloads"].read_text().splitlines()
         for name in self.signing.ASSETS:
@@ -260,7 +266,7 @@ class SignedPackagingTests(unittest.TestCase):
                     self.assertEqual(any(m.endswith("/scripts/" + module) for m in members),
                                      path == self.archive)
                 self.assertFalse(any(m.endswith((".key", ".pass", ".pub")) for m in members))
-        draft = {"tag_name": "v" + self.VERSION, "draft": True, "prerelease": True,
+        draft = {"tag_name": "v" + self.VERSION, "draft": True, "prerelease": self.PRERELEASE,
                  "assets": [], "html_url": "https://example.invalid/release"}
         assets = [dict(name=name, state="uploaded", digest="sha256:" + release.sha(path))
                   for name, path in paths.items()]
@@ -327,6 +333,12 @@ class SignedPackagingTests(unittest.TestCase):
                 self.sign()
         self.assertEqual((self.dist / "SHA256SUMS").read_bytes(), before)
         self.assertFalse(any((self.dist / name).exists() for name in self.signing.ASSETS))
+
+
+class StableSignedPackagingTests(SignedPackagingTests):
+    VERSION = "0.7"
+    PRERELEASE = False
+    ARCHIVES = 9
 
 
 if __name__ == "__main__":

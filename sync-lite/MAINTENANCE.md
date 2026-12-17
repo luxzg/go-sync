@@ -1,5 +1,28 @@
 # Maintenance Record
 
+## 2026-12-17: stable 0.7
+
+Promoted alpha.4 with only the server version changed. Same upstream
+revision, Go 1.27.5, SQLite 3.54.1 and updater. No migration from alpha.4.
+See [signed setup](README.md#signed-installer), [managed updates](README.md#later-updates)
+and [manual upgrades](README.md#manual-binary-upgrade).
+
+Five disposable Debian 12 amd64 KVM guests passed with a guest-only
+mirror and disposable keys: fresh setup, adoption from 0.6.1, alpha.4
+to stable via CLI (stable channel) and web (testing channel), and an
+interrupted backup. A restart attempt was blocked during backup. Recovery
+refused a stopped service, then recognized the restarted previous build
+without restoring data. This was an injected interruption before SQLite
+verification, not an abrupt power loss or a partial binary replacement.
+
+All 90 upgrade/reopen cases across 15 old versions, Go checks, both race
+suites, ShellCheck and the browser fixture passed. The stable packaging
+tests initially misreported simulated cross-build targets as amd64.
+Corrected the fixture; all 97 helper tests passed without changing the
+verifier. Govulncheck 1.10.0 reported no findings for either backend
+(December 16 database). The operator's [field tests](README.md#validation-results-real-device-testing)
+were on the alphas, not the stable build.
+
 ## 2026-12-17: 0.7-alpha.4 CLI update rehearsal
 
 Four disposable Debian 12 amd64 KVM guests passed: CLI and LAN web

@@ -15,7 +15,7 @@ chapter is authoritative for the tested server layout and Brave base URLs.
 | [MANUAL_TESTING.md](MANUAL_TESTING.md) | Operator procedure and success criteria, not proof it has been run |
 | [MAINTENANCE.md](MAINTENANCE.md), [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) | Dated versions, findings, implementation and validation evidence |
 | [CHANGELOG.md](CHANGELOG.md), [FINISHED_TASKS.md](FINISHED_TASKS.md) | Timeline and completed/deferred decisions; older branch/status statements remain historical |
-| [0.7 preview](RELEASE_NOTES_0.7-alpha.4.md), [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
+| [0.7 release notes](RELEASE_NOTES_0.7.md), [0.6.1 release notes](RELEASE_NOTES_0.6.1.md), [0.4 release notes](RELEASE_NOTES_0.4.md), [0.3 reply draft](RELEASE_NOTES_0.3.md) | Version-scoped summaries; the 0.3 draft is historical, not evidence of a posted reply |
 
 Later explicit decisions supersede older plans, not the historical record itself.
 The November master integration supersedes earlier candidate-branch instructions.
@@ -98,11 +98,11 @@ an integration boundary.
 
 **Last worked on:** Signed first install, adoption and on-demand CLI/LAN
 updates. Approval policy is independent of the admin listener.
-**Where we stopped:** The operator upgraded alpha.2 to alpha.3 via the
-LAN UI and confirmed admin login after overnight suspend and resume.
-**Intended next steps:** Test the version-only update to 0.7-alpha.4
-via CLI, then verify the backup, running version, approval and two-way
-sync. Stable promotion needs explicit approval. See [TODO](TODO.md).
+**Where we stopped:** The operator adopted 0.6.1 into alpha.2, updated
+to alpha.3 via web and alpha.4 via CLI, confirmed two-way tabs/history
+and retained approval, and approved [stable 0.7](RELEASE_NOTES_0.7.md).
+**Intended next steps:** Collect field results after the managed upgrade
+to stable. See [TODO](TODO.md); the stable VM results are not a deployment.
 
 Start a new pass by reading the current docs and checking Git state. Preserve
 unrelated changes, identify the requested mode/scope, and choose the bounded
@@ -174,7 +174,7 @@ Codex, Go generators, and development linters are not runtime requirements.
 
 Clone **this fork**, which includes both the reused upstream sources and
 `sync-lite/`. A clone of `brave/go-sync` alone does not include sync-lite.
-Use this fork's `master` for development or tag `v0.6.1` for the release source.
+Use this fork's `master` for development or tag `v0.7` for the release source.
 In a directory where you want the source checkout:
 
 ```bash
@@ -221,9 +221,11 @@ It defaults to Linux x86-64 with CGO disabled. The earlier
 `go build -o sync-lite .` command also remains valid; the helper is preferred for
 a static deployment binary. Cross-compilation alone does not prove runtime support.
 
-Continue with [Deploy on Debian/Ubuntu](README.md#deploy-on-debianubuntu-start-to-end)
-to install that binary and configure systemd. Building on the server is also
-possible with Go installed, but the production unit runs the binary, not `go run`.
+For an unmanaged source build, use the [manual systemd instructions](README.md#deploy-on-debianubuntu-start-to-end).
+For standard static Debian/Ubuntu x86-64 deployments, prefer the [signed wizard](README.md#signed-installer)
+for a fresh host or adoption from 0.5/0.6/0.6.1. On managed systems,
+including 0.7 alphas, use the [installed CLI or LAN UI](README.md#later-updates).
+Do not install the Python source directly or overwrite a managed binary.
 
 ## Validation Commands
 
@@ -231,8 +233,7 @@ The 0.4 remediation series uses `./scripts/validate-remediation.sh` as a stable
 approval entry point. With no arguments it prints usage; fixed modes `check`,
 `smoke`, `upgrades`, `supplemental`, `build`, and `security` call the existing
 helpers using installed Go 1.27.5 from `~/sdk/go1.27.5`. Its security mode uses
-`~/sdk/go-tools/go1.27.5/govulncheck`. The upgrade matrix covers actual 0.2, 0.3,
-0.3.1, 0.4, 0.4.1, 0.5, all three 0.6 alphas and stable 0.6 source baselines.
+`~/sdk/go-tools/go1.27.5/govulncheck`. The full upgrade matrix is listed below.
 No mode accepts arbitrary commands,
 database paths or revisions, installs tools, or deploys. Build/cache writes,
 owned temporary files and loopback processes are the existing helpers' effects;
@@ -290,7 +291,8 @@ service sources or writing a test file into the checkout. Run it separately from
 It has no production database input, repair mode, or deployment step.
 
 The fixed remediation helper's `upgrades` mode checks actual `0.2`, `0.3`,
-`0.3.1`, `0.4`, `0.4.1`, `0.5`, all three 0.6 alphas and `0.6` independently,
+`0.3.1`, `0.4`, `0.4.1`, `0.5`, all three 0.6 alphas, `0.6`, `0.6.1` and
+all four 0.7 alphas independently,
 using fresh clean/WAL fixtures for each backend, plus a
 cross-driver sequence. Each stage verifies original data before writing through
 its actual datastore and reading the new payload back. Older test executables
@@ -329,9 +331,12 @@ The helper uses disposable overlays, guest-only TLS and SSH credentials,
 an isolated release mirror and loopback SSH. No production service or
 browser state is used. It needs QEMU, genisoimage, OpenSSH, curl, OpenSSL,
 binutils and cached Go modules. KVM is preferred. Fixtures build the pinned
-0.6.1 and alpha.3 sources plus the working-tree candidate. Test both direct
-launcher installs and updates through the alpha.3 worker. Keep all VM inputs
-ignored and disposable. Changing the release version needs a fixture review.
+0.6.1 and alpha.4 sources plus the working-tree candidate. Five guests
+exercise fresh installation, adoption, alpha.4 to stable via CLI and web
+on different channels, and a controlled interruption during backup. The
+latter attempts a blocked restart, starts the previous build after the
+guard exits and verifies manual recovery without a restore. Keep all VM
+inputs ignored and disposable. Review fixtures for each new release.
 
 ## Release Artifact Preparation
 
@@ -351,8 +356,10 @@ Keep signing credentials and independent offline backups private. The
 one-time `keygen` mode is not a routine build step. Do not regenerate keys
 or change the trust pin for a build failure. A new key requires a reviewed
 trust transition. Signatures cover the launcher, static amd64 installer,
-its URL/digest record and the manifest, not the experimental package or
-entire GitHub asset list.
+its URL/digest record and the release manifest binding the static amd64
+archive. Other archives are checksum-only. Stable 0.7 builds nine Linux
+packages; alphas build only the two amd64 packages. Test both signed
+matrices with `./scripts/release-artifacts.sh test`.
 
 Keep `scripts/first-install.sh` byte-identical across releases. Its SHA-256
 is pinned in `scripts/release_signing.py`. Changing the script, embedded

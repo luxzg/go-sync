@@ -28,7 +28,7 @@ run_upgrades() {
       418212aef63e632f1ae355f264bf13f2cbb16fe7 5ee3b8eaf3c8970b99c48369c0d88b49a9c3d1c0 \
       748a90e801e34048e8ba4aa44d46f50c8edb3d36 615e79e4eca69e4069c26e604f0e2b269d5406df \
       ba59266afe8f9eb5cd17629236735e3742945b64 707bbb5b50f0247eb55c4b521fccc63ab7e7ab05 \
-      c0a3c87653431da9a880e00603c639d73a99d4a0; do
+      c0a3c87653431da9a880e00603c639d73a99d4a0 f95e23e29a9fa87651f75df530ebec2a56e2ebbe; do
     SYNC_LITE_UPGRADE_BASELINE="$baseline" ./scripts/test-upgrade.sh
   done
 }

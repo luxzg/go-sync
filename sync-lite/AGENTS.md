@@ -18,7 +18,7 @@ references are read-only guidance.
 - For storage/protocol, upgrade or release work, also read
   [LEGACY_TOKENS.md](LEGACY_TOKENS.md), [MANUAL_TESTING.md](MANUAL_TESTING.md),
   [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md) and
-  [RELEASE_NOTES_0.6.1.md](RELEASE_NOTES_0.6.1.md). Follow the current authority map
+  [RELEASE_NOTES_0.7.md](RELEASE_NOTES_0.7.md). Follow the current authority map
   rather than reviving an older candidate-stage instruction.
 - Follow the installed skill's full `references/AGENT_RULES.md` and applicable
   `references/VALIDATION_AND_OPERATIONS.md` sections, subject to higher-priority
@@ -161,9 +161,11 @@ references are read-only guidance.
 - `scripts/run-with-env.sh` remains a development launcher. Check/upgrade/smoke
   helpers own their temporary synthetic state and processes. The upgrade helper
   archives an explicit source allowlist from `0.2` baseline `1c0d957`; it never
-  reads or restores a live database. The separately invoked operator helper
-  can install or back up and update the standard systemd layout. Never invoke
-  it against production for agent validation.
+  reads or restores a live database. Use the [signed wizard](README.md#signed-installer)
+  for fresh installs and adoption of standard static 0.5/0.6/0.6.1 systems.
+  Managed 0.7 alphas and later use the installed CLI or optional LAN UI
+  [update workflow](README.md#later-updates), not the standalone source
+  script or a manual binary swap. Never use production for agent validation.
 - Run relevant safe checks during authorized implementation. Report agent-run
   automation, user-run local tests, remote device tests, and field use separately.
   Past passing tests and user reports do not prove complete protocol/security coverage.
@@ -204,8 +206,9 @@ references are read-only guidance.
   for 0.6. The operator reported deploying 0.6.1 with approval enabled. Preserve the local
   clear payload guard, per-decision generation, backup validation, paging and
   key spelling checks on upstream updates. Documentation-only updates do not bump version.
-- The 0.7 series is in prerelease testing. Keep stable 0.6.1 until explicit
-  promotion approval. See [alpha notes](RELEASE_NOTES_0.7-alpha.4.md).
+- The operator approved [stable 0.7](RELEASE_NOTES_0.7.md) on 2026-12-17
+  after alpha.4 CLI upgrade and two-way tabs/history checks. Stable builds
+  include the full matrix; managed updates cover only static Linux amd64.
   Preserve opt-in administration independent from persisted chain policy;
   never implicitly open a protected installation. Web maintenance requires
   explicit permission. No background GitHub traffic. Keep CLI parity and
@@ -221,7 +224,8 @@ references are read-only guidance.
 - Use `scripts/github-release.py` only for authorized GitHub publication, after
   a successful local package build and verify. Its fixed modes check the target,
   push the branch and tag, upload a draft, check remote asset digests, and publish.
-  The helper never deploys or grants authorization for those actions.
+  The helper never deploys or grants authorization for those actions. After
+  publishing, run its `roundtrip` check for public discovery and downloads.
 - The user explicitly accepts unrepaired historical tokens for 0.4. No replay,
   retimestamping, chain reset or private-data work is part of release preparation.
   The approved fork-local merge is not a fresh upstream merge or a deployment.

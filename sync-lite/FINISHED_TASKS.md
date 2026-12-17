@@ -5,6 +5,12 @@ not claim fresh code verification or replace the changelog timeline.
 
 ## Completed / Reported
 
+- 2026-12-17: the operator upgraded alpha.3 to alpha.4 via CLI, confirmed
+  backup and restart, refreshed the LAN page, signed back in and verified
+  the existing approval plus two-way tabs and history. Stable 0.7 promotion
+  was approved. [VM checks](MAINTENANCE.md) cover both update channels,
+  guarded backup interruption and manual recovery with synthetic data.
+
 - 2026-12-17: the operator confirmed the alpha.2 to alpha.3 web update,
   verified backup status, matching versions and re-login. The service was
   running and admin login worked after overnight suspend and resume.
