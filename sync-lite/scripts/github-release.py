@@ -15,7 +15,7 @@ import release_artifacts as artifacts
 REPO = "luxzg/go-sync"
 REMOTE_URLS = {f"git@github.com:{REPO}.git", f"https://github.com/{REPO}.git"}
 BRANCH = "refs/heads/master"
-MODES = ("check", "push-tag", "draft", "verify", "publish", "roundtrip")
+MODES = ("check", "push-tag", "draft", "verify", "publish", "roundtrip", "notes")
 ALPHA_TAG = re.compile(r"v0\.6-alpha\.([1-9][0-9]{0,5})")
 ENV = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")
 
@@ -89,6 +89,30 @@ def describe_release(release):
 def check_channel(release, tag, prerelease):
     if not release or release["tag_name"] != tag or release["prerelease"] != prerelease:
         raise ValueError(f"Unexpected GitHub release tag or prerelease status for {tag}")
+
+
+def correct_notes(version, revision):
+    tag = "v" + version
+    tag_ref = "refs/tags/" + tag
+    refs = remote_refs(tag_ref)
+    original = command("git", "rev-parse", tag_ref + "^{commit}")
+    if refs.get(BRANCH) != revision or refs.get(tag_ref + "^{}") != original:
+        raise ValueError("Remote master or release tag differs from the local checkout")
+    path = f":sync-lite/RELEASE_NOTES_{version}.md"
+    before = command("git", "show", original + path)
+    after = command("git", "show", revision + path)
+    release = api(f"/releases/tags/{tag}")
+    check_channel(release, tag, "-alpha." in version)
+    body = (release["body"] or "").strip().replace("\r\n", "\n")
+    if release["draft"] or not after or body not in (before, after):
+        raise ValueError("Refusing to overwrite a draft or unexpected release description")
+    if body != after:
+        endpoint = f"repos/{REPO}/releases/{int(release['id'])}"
+        updated = json.loads(command("gh", "api", "--hostname", "github.com", "--method",
+                                     "PATCH", endpoint, "--raw-field", "body=" + after))
+        if updated["id"] != release["id"] or updated["body"].strip().replace("\r\n", "\n") != after:
+            raise ValueError("Check published notes; GitHub returned unexpected text")
+    print(f"Verified published description for {tag}")
 
 
 def publish_draft(tag, prerelease):
@@ -200,6 +224,8 @@ def main():
     revision, version = artifacts.clean_revision(), artifacts.version()
     tag = "v" + version
     prerelease = "-alpha." in version
+    if mode == "notes":
+        return correct_notes(version, revision)
     if mode == "check":
         print(f"Release target: {REPO} master at {revision}; tag {tag}")
         release = find_release(tag)

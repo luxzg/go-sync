@@ -434,6 +434,12 @@ local bytes. Only `publish` makes the verified draft public. An explicit
 helper checks that the stable latest release is unchanged. Stable publication
 requires explicit approval. None of these modes deploys the server.
 
+For an authorized correction to a published description, commit and push
+the updated `RELEASE_NOTES_VERSION.md` on `master`, then run
+`./scripts/github-release.py notes`. It only edits the body for the current
+version. It stops if the existing text differs from both the tagged and
+corrected notes. Never retag or rebuild a release for a text correction.
+
 ## Optional VS Code Setup
 
 Open the full fork checkout in VS Code and install the Go extension published by

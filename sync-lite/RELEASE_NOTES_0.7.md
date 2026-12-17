@@ -4,6 +4,10 @@
 The setup wizard installs the static server, systemd service and local
 update helper. No Go, Docker or separate database service required.
 
+Fresh installs, upgrades from older versions and later CLI or web updates
+all download signed files directly from the
+[GitHub Releases page](https://github.com/luxzg/go-sync/releases).
+
 ## Install or upgrade
 
 - **New server or standard 0.5, 0.6 or 0.6.1:** follow the

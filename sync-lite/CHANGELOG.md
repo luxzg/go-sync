@@ -5,6 +5,12 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## docs - 2026-12-17 09:00 CET (Europe/Zagreb)
+
+- Link the signed install and update source in the 0.7 release description.
+  Add a maintainer-only notes correction command. No change to the tagged
+  release, downloads or installed software.
+
 ## 0.7 - 2026-12-17 08:45 CET (Europe/Zagreb)
 
 - Use the [signed installer](README.md#signed-installer) for new Debian/Ubuntu

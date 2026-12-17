@@ -26,6 +26,28 @@ with patch.dict(sys.modules, {"release_artifacts": release}):
 
 
 class ReleaseArtifactTests(unittest.TestCase):
+    def test_description_correction_only_patches_known_published_body(self):
+        refs = {github.BRANCH: "current", "refs/tags/v0.7^{}": "original"}
+        release_info = dict(id=17, tag_name="v0.7", draft=False, prerelease=False)
+        for body, draft, refused in (("old", False, False), ("new", False, False),
+                                     ("manual", False, True), ("old", True, True)):
+            replies = ["original", "old", "new", json.dumps(dict(id=17, body="new"))]
+            with (self.subTest(body=body, draft=draft),
+                  patch.object(github, "remote_refs", return_value=refs),
+                  patch.object(github, "api", return_value=dict(release_info, body=body, draft=draft)),
+                  patch.object(github, "command", side_effect=replies) as command):
+                if refused:
+                    with self.assertRaisesRegex(ValueError, "Refusing"):
+                        github.correct_notes("0.7", "current")
+                else:
+                    github.correct_notes("0.7", "current")
+                if not refused and body != "new":
+                    command.assert_called_with("gh", "api", "--hostname", "github.com", "--method",
+                                               "PATCH", "repos/luxzg/go-sync/releases/17",
+                                               "--raw-field", "body=new")
+                else:
+                    self.assertEqual(command.call_count, 3)
+
     def test_build_snapshot_excludes_ignored_and_index_hidden_changes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
