@@ -5,6 +5,11 @@ Historical entries retain their known dates; missing times/timezones are not
 invented. February follow-up changes are grouped because individual timestamps
 were not recorded.
 
+## docs - 2026-12-23 15:50 CET (Europe/Zagreb)
+
+- Plan [automatic backup cleanup](TODO.md#next-release-automatic-backup-cleanup)
+  for the next release. Version 0.7 still keeps all backups and rollback binaries.
+
 ## docs - 2026-12-17 09:17 CET (Europe/Zagreb)
 
 - Clarify that the signed installer creates and verifies a backup when

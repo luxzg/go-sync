@@ -2,7 +2,7 @@
 
 The A01-A15 audit fixes and local remediation follow-ups are complete; evidence
 is tracked in [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md).
-Updated 2026-12-17 for `0.7`. This file contains remaining work; completed
+Updated 2026-12-23 after `0.7`. This file contains remaining work; completed
 checks/helpers are archived in [FINISHED_TASKS.md](FINISHED_TASKS.md).
 Follow [AGENTS.md](AGENTS.md) before starting. See the [release notes](RELEASE_NOTES_0.7.md).
 
@@ -14,6 +14,15 @@ The accepted unrepaired historical-token decision is complete, not an unfinished
 0.4 repair task. Any future cursor/replay work requires a separate proposal and
 the gates in [LEGACY_TOKENS.md](LEGACY_TOKENS.md). Release packaging and
 operator validation remain distinct.
+
+## Next Release: Automatic Backup Cleanup
+
+- After a CLI or web update verifies the new backup and successful restart,
+  keep the newest 2-3 verified automatic backups. Keep each matching rollback
+  binary with its backup and remove older sets together.
+- Never prune after a failed or interrupted update. Skip manual, incomplete
+  or unrecognized backups. Test these cases and verify that each retained
+  backup still has its matching binary. Version 0.7 still requires manual cleanup.
 
 ## P1: Validation And Repeatability
 
@@ -59,8 +68,6 @@ operator validation remain distinct.
 - Consider CI for repeatable release builds and validation. The 0.5 workflow
   builds locally and uses a separate GitHub publication step. Add config-check
   mode only if useful; avoid metrics or health endpoints by default.
-- Consider an optional backup retention setting later. For now, keep
-  backups until the operator explicitly removes them. No unattended updates.
 - Profile whether the new bounded expiry probe needs an expiry index at larger
   retained volumes. Do not claim disk-wear or throughput improvement without IO
   measurements; the clear-data benchmark measures only its documented sample.
